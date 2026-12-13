@@ -1,0 +1,109 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import AppShell from "@/components/AppShell";
+import Modal from "@/components/Modal";
+import { useToast } from "@/components/Toast";
+import { api } from "@/lib/client/api";
+import { resetMeCache, useMe } from "@/lib/client/useMe";
+import type { UserSettings } from "@/lib/settings";
+import "./settings.css";
+
+function Seg<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+  return <div className="seg">{options.map(([v, label]) => <button key={v} className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
+}
+function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
+}
+
+/** 精简设置页：只保留学习计划、发音与账号 */
+export default function SettingsPage() {
+  const router = useRouter();
+  const { toast } = useToast();
+  const { me, settings, update, loading, failed } = useMe();
+  const [s, setS] = useState<UserSettings>(settings);
+  const [saved, setSaved] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [tokenBusy, setTokenBusy] = useState(false);
+  useEffect(() => { setS(settings); }, [settings]);
+
+  async function copyExtToken(regenerate = false) {
+    if (tokenBusy) return;
+    setTokenBusy(true);
+    try {
+      const r = await api<{ token: string }>("/api/ext/token", { method: regenerate ? "POST" : "GET" });
+      await navigator.clipboard.writeText(r.token).catch(() => {});
+      toast(regenerate ? "已重置并复制新 Token" : "已复制插件同步 Token");
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setTokenBusy(false);
+    }
+  }
+
+  async function save(patch: Partial<UserSettings>) {
+    const before = s;
+    setS({ ...s, ...patch });
+    try { await update(patch); setSaved(true); setTimeout(() => setSaved(false), 1200); }
+    catch (e) { setS(before); toast(`没有保存成功：${(e as Error).message}`); }
+  }
+  async function logout() { await api("/api/auth/logout", { method: "POST" }); resetMeCache(); router.replace("/login"); }
+
+  return (
+    <AppShell nav="settings">
+      <main className="page narrow">
+        <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">修改后自动保存 <span className={"saved" + (saved ? " show" : "")}>✓ 已保存</span></p></div></div>
+        {loading ? <p className="muted">加载中…</p> : failed ? (
+          <p className="muted">设置加载失败，请检查网络后<button className="btn btn-ghost btn-sm" onClick={() => location.reload()}>重新加载</button></p>
+        ) : (
+          <>
+            <div className="section-title">学习计划</div>
+            <div className="list edge">
+              <div className="row setting wrapm">
+                <div className="main"><div className="title">每组新词量</div></div>
+                <div className="ctl">
+                  <input className="input num" type="number" min={5} max={50} value={s.learnGroupSize} onChange={(e) => setS({ ...s, learnGroupSize: Number(e.target.value) })} onBlur={() => save({ learnGroupSize: Math.min(50, Math.max(5, s.learnGroupSize || 10)) })} />
+                </div>
+              </div>
+              <div className="row setting wrapm">
+                <div className="main"><div className="title">每组复习量</div></div>
+                <div className="ctl">
+                  <input className="input num" type="number" min={5} max={60} value={s.reviewGroupSize} onChange={(e) => setS({ ...s, reviewGroupSize: Number(e.target.value) })} onBlur={() => save({ reviewGroupSize: Math.min(60, Math.max(5, s.reviewGroupSize || 20)) })} />
+                </div>
+              </div>
+              <div className="row setting wrapm">
+                <div className="main"><div className="title">新词顺序</div></div>
+                <div className="ctl"><Seg value={s.newOrder} options={[["random", "随机"], ["book", "词库顺序"]]} onChange={(v) => save({ newOrder: v })} /></div>
+              </div>
+            </div>
+
+            <div className="section-title">发音</div>
+            <div className="list edge">
+              <div className="row setting"><div className="main"><div className="title">出现单词时自动发音</div></div><div className="ctl"><Switch checked={s.autoPlay} onChange={(v) => save({ autoPlay: v })} /></div></div>
+              <div className="row setting"><div className="main"><div className="title">查词时自动发音</div></div><div className="ctl"><Switch checked={s.autoReadDetail} onChange={(v) => save({ autoReadDetail: v })} /></div></div>
+            </div>
+
+            <div className="section-title">账号</div>
+            <div className="list edge">
+              <div className="row setting"><div className="main"><div className="title">当前邮箱</div><div className="desc">{me?.email}</div></div></div>
+              <div className="row setting">
+                <div className="main"><div className="title">浏览器插件 Token</div><div className="desc">用于划词插件一键同步生词并重背</div></div>
+                <div className="ctl" style={{ display: "flex", gap: 8 }}>
+                  <button className="btn btn-secondary btn-sm" disabled={tokenBusy} onClick={() => copyExtToken(false)}>复制</button>
+                  <button className="btn btn-ghost btn-sm" disabled={tokenBusy} onClick={() => copyExtToken(true)}>重置</button>
+                </div>
+              </div>
+              <div className="row setting"><div className="main"><div className="title">导出学习数据</div><div className="desc">JSON 格式备份</div></div><div className="ctl"><a className="btn btn-secondary btn-sm" href="/api/account/export" download>导出</a></div></div>
+              <div className="row setting"><div className="main"><div className="title">退出登录</div></div><div className="ctl"><button className="btn btn-secondary btn-sm" onClick={() => setLogoutOpen(true)}>退出</button></div></div>
+            </div>
+          </>
+        )}
+      </main>
+      <Modal open={logoutOpen} onClose={() => setLogoutOpen(false)}>
+        <h3>退出登录？</h3>
+        <p>学习记录已同步到账号，下次用邮箱验证码即可重新登录。</p>
+        <div className="actions"><button className="btn btn-secondary" onClick={() => setLogoutOpen(false)}>取消</button><button className="btn btn-danger" onClick={logout}>退出登录</button></div>
+      </Modal>
+    </AppShell>
+  );
+}

@@ -1,0 +1,77 @@
+/* 落地页（未登录的 /）：只用全局的变量与 .btn / .card，自己只管版式 */
+.land{max-width:1120px;margin:0 auto;padding:0 20px 40px}
+.land-top{height:var(--header-h);display:flex;align-items:center;justify-content:space-between}
+.land-nav{display:flex;align-items:center;gap:16px}
+.land-nav a{font-weight:500}
+
+.land-hero{text-align:center;padding:40px 0 28px}
+.land-hero h1{font-size:34px;font-weight:800;letter-spacing:-.5px;margin:0 0 12px}
+.land-lead{font-size:16px;color:var(--muted);max-width:640px;margin:0 auto 22px}
+.land-cta{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+/* 开源声明：放在 CTA 下面的一条醒目小框，与「无需密码」那行提示区分开 */
+.land-open{display:inline-block;max-width:640px;margin:0 auto 14px;padding:8px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--primary-soft);color:var(--text);font-size:14px;line-height:1.6;text-align:left}
+.land-open strong{color:var(--primary)}
+.land-open a{font-weight:600;text-decoration:underline}
+
+/* 五点定位（功能完整 / 数据完善 / 操作易用 / 免费开源 / 干净安全）：一排五小块，标题主色，正文小字 */
+.land-pillars{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:8px 0 20px}
+.land-pillars div{padding:14px 14px 12px;border:1px solid var(--border);border-radius:var(--radius);background:var(--card)}
+.land-pillars h3{font-size:16px;font-weight:700;color:var(--primary);margin:0 0 6px}
+.land-pillars p{margin:0;color:var(--muted);font-size:13px;line-height:1.6}
+
+.land-shots{display:flex;gap:16px;justify-content:center;overflow-x:auto;padding:8px 0 16px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.land-shots figure{flex:0 0 260px;margin:0;scroll-snap-align:center}
+.land-shots img{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:24px;box-shadow:var(--shadow-lg);background:var(--card)}
+.land-shots figcaption{text-align:center;font-size:13px;color:var(--muted);margin-top:10px}
+
+.land-features{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:24px}
+.land-features .card{margin:0}
+.land-features h3{font-size:16px;margin:0 0 6px}
+.land-features p{margin:0;color:var(--muted);font-size:14px}
+
+/* 跑步模式一节：左边说明，右边一张播放页截图 */
+.land-run{margin-top:24px;display:flex;gap:28px;align-items:center}
+.land-run-text{flex:1;min-width:0}
+.land-run h2{font-size:18px;margin:0 0 8px}
+.land-run p{color:var(--muted);margin:0 0 10px}
+.land-run ul{margin:0;padding-left:1.2em;color:var(--muted);font-size:14px;line-height:1.7}
+.land-run figure{flex:0 0 220px;margin:0}
+.land-run img{display:block;width:100%;height:auto;border:1px solid var(--border);border-radius:24px;box-shadow:var(--shadow-lg);background:var(--card)}
+
+.land-why{margin-top:24px}
+.land-why h2{font-size:18px;margin:0 0 8px}
+.land-why p{color:var(--muted)}
+.land-why p:last-child{margin-bottom:0}
+
+.land-foot{display:flex;flex-direction:column;align-items:center;gap:10px;font-size:13px;color:var(--faint);margin-top:40px}
+.land-foot-row{display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
+/* 页脚上方的「开源」一句 */
+.land-foot-open{max-width:640px;margin:0;text-align:center;line-height:1.6}
+.land-foot a{color:var(--muted)}
+/* 「联系站长」是个按钮（弹二维码），长得和旁边的链接一样 */
+.land-foot .link-btn{border:0;background:none;padding:0;color:var(--muted);cursor:pointer}
+/* 另外三个站：名字后跟一句小字说明 */
+.land-sites a{font-weight:500}
+.land-sites a small{font-size:12px;font-weight:400;color:var(--faint);margin-left:4px}
+
+@media (max-width:767px){
+  .land{padding:0 16px 32px}
+  /* 窄屏多了一个搜索图标（需求 3.9），间距收一点，360px 宽也排得下 */
+  .land-nav{gap:12px}
+  .land-hero{padding:28px 0 20px}
+  .land-hero h1{font-size:28px}
+  .land-lead br{display:none}
+  .land-cta .btn{flex:1 1 100%}
+  .land-shots{justify-content:flex-start;margin:0 -16px;padding:8px 16px 16px}
+  .land-shots figure{flex-basis:220px}
+  .land-features{grid-template-columns:1fr}
+  .land-pillars{grid-template-columns:1fr;gap:8px}
+  .land-pillars div{padding:12px 14px 10px}
+  /* 手机上说明在上、截图在下，截图居中不撑满 */
+  .land-run{flex-direction:column;align-items:stretch;gap:16px}
+  .land-run figure{flex:none;width:200px;margin:0 auto}
+}
+@media (min-width:768px) and (max-width:1023px){
+  .land-features{grid-template-columns:repeat(2,1fr)}
+  .land-pillars{grid-template-columns:repeat(3,1fr)}
+}

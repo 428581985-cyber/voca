@@ -1,0 +1,375 @@
+/* 1:1 复刻《不背单词》学习页（左对齐粗体词 + 3点熟练度 + 美/英音标胶囊 + 柔和遮罩条 + 极简底部短横线） */
+body{overscroll-behavior:none}
+#answer{--sticky-top:50px}
+
+.study-top{
+  position:sticky;top:0;z-index:10;
+  height:52px;
+  background:transparent;
+  padding:0 24px;display:flex;align-items:center;justify-content:space-between;
+  max-width:640px;margin:0 auto;
+}
+.bubei-back-count{
+  display:inline-flex;align-items:center;gap:10px;
+  color:var(--muted);text-decoration:none;font-size:14px;font-variant-numeric:tabular-nums;
+  transition:color .15s;
+}
+.bubei-back-count:hover{color:var(--text)}
+.bubei-back-arrow{font-size:26px;line-height:1;font-weight:300;margin-top:-2px}
+.study-top-actions{display:flex;align-items:center;gap:14px}
+.bubei-top-icon{
+  border:0;background:transparent;color:var(--muted);
+  font-size:15px;font-weight:500;cursor:pointer;padding:4px 6px;border-radius:8px;
+  transition:color .15s,background .15s;
+}
+.bubei-top-icon:hover:not(:disabled){color:var(--text);background:rgba(255,255,255,.06)}
+.bubei-top-icon:disabled{opacity:.3;cursor:default}
+
+.study-wrap{max-width:640px;margin:0 auto;padding:24px}
+
+.front{
+  max-width:640px;margin:0 auto;padding:0 16px calc(130px + env(safe-area-inset-bottom));
+  min-height:calc(100dvh - 52px);
+  display:flex;flex-direction:column;cursor:pointer;user-select:none;
+  -webkit-tap-highlight-color:transparent;
+}
+/* 锁定正面与答案页完全一致的词头位置：翻面零像素抖动；文字统一对齐到 32px 基准线 */
+.front-top,
+.bubei-ans-head{padding:32px 16px 16px;text-align:left}
+.bubei-word-row{display:flex;align-items:flex-start;gap:10px;height:54px}
+.spelling-lg{
+  font-family:var(--font-inter),"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-size:48px;font-weight:700;letter-spacing:-.5px;line-height:1.12;
+  word-break:break-word;color:var(--text);
+}
+.bubei-dots{display:flex;flex-direction:column;gap:3px;padding-top:10px}
+.bubei-dots i{width:4px;height:4px;border-radius:50%;background:rgba(255,255,255,.18);display:block;transition:background .2s}
+.bubei-dots i.on{background:#4db89c;box-shadow:0 0 6px rgba(77,184,156,.5)}
+.bubei-done-dot-wrap{display:inline-flex;align-items:center;gap:8px;padding-top:4px}
+.bubei-done-check{
+  width:18px;height:18px;border-radius:50%;
+  background:#4db89c;color:#fff;
+  display:inline-grid;place-items:center;
+  animation:dot-check-pop .32s cubic-bezier(.22,1,.36,1) both;
+}
+.bubei-done-check svg,.bubei-fail-x svg{width:12px;height:12px}
+.bubei-fail-x{
+  width:18px;height:18px;border-radius:50%;
+  background:#d95b66;color:#fff;
+  display:inline-grid;place-items:center;
+  animation:dot-check-pop .32s cubic-bezier(.22,1,.36,1) both;
+}
+.bubei-done-review-tip{
+  font-size:13px;color:var(--faint);font-weight:400;white-space:nowrap;
+  animation:fade .3s ease .08s both;
+}
+@keyframes dot-check-pop{
+  0%{opacity:0;transform:scale(.35)}
+  70%{opacity:1;transform:scale(1.12)}
+  100%{opacity:1;transform:scale(1)}
+}
+
+/* 四选一（看词选义 & 听音辨义）1:1 复刻 optimise 截图 3 */
+.choice-front{cursor:default}
+.bubei-choice-sub{margin:16px 0 0;padding:0 16px;font-size:13px;color:var(--faint)}
+.bubei-listen-head{display:flex;align-items:center;gap:12px}
+.bubei-listen-bar{
+  position:relative;display:inline-flex;align-items:center;
+  min-width:96px;height:54px;padding:0;
+  border-radius:12px;border:0;
+  background:linear-gradient(90deg,rgba(255,255,255,.11),rgba(255,255,255,.04));
+  color:#fff;cursor:pointer;transition:background .15s;
+}
+.listen-ghost{
+  visibility:hidden;pointer-events:none;
+  font-family:var(--font-inter),"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-size:48px;font-weight:700;letter-spacing:-.5px;line-height:1.12;white-space:nowrap;
+}
+.listen-ico{position:absolute;left:14px;display:inline-flex;align-items:center}
+.bubei-listen-bar:hover{background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.06))}
+.bubei-listen-bar.playing{color:#4db89c}
+.bubei-listen-bar svg{width:28px;height:28px}
+
+/* 从听音辨义进入答案页的单词显现动画 */
+.word-reveal{animation:word-reveal .34s cubic-bezier(.22,1,.36,1) both}
+@keyframes word-reveal{
+  from{opacity:0;filter:blur(6px);transform:translateY(4px)}
+  to{opacity:1;filter:blur(0);transform:translateY(0)}
+}
+
+.bubei-choices{
+  margin-top:auto;
+  padding-top:20px;
+  padding-bottom:12px;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+.bubei-choice-card{
+  width:100%;
+  min-height:102px;
+  text-align:left;
+  padding:20px 22px;
+  border-radius:16px;
+  border:1px solid rgba(255,255,255,.06);
+  background:rgba(255,255,255,.055);
+  color:var(--text);
+  cursor:pointer;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  transition:background .42s ease,border-color .42s ease;
+}
+.choice-main,.choice-revealed{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:6px;min-width:0;flex:1}
+.bubei-choice-card:hover:not(:disabled){background:rgba(255,255,255,.095)}
+.bubei-choice-card.correct{background:#234643;border-color:transparent}
+.bubei-choice-card.correct:hover{background:#28514d}
+.bubei-choice-card.wrong{background:#491d28;border-color:transparent}
+.bubei-choice-card.wrong:hover{background:#55222f}
+.choice-pos{font-size:14px;color:var(--muted);line-height:1.3}
+.choice-zh{font-size:19px;font-weight:400;color:var(--text);line-height:1.5}
+.choice-word{font-size:21px;font-weight:600;color:#fff;line-height:1.35;animation:fade .36s ease}
+.choice-sub-zh{font-size:16px;font-weight:400;color:rgba(236,238,242,.78);line-height:1.45;animation:fade .36s ease}
+
+.phonetic-row{
+  display:inline-flex;align-items:center;gap:10px;
+  margin-top:14px;cursor:pointer;
+}
+.accent-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  padding:3px 9px;border-radius:999px;
+  background:rgba(255,255,255,.09);color:var(--muted);
+  font-size:12px;font-weight:500;transition:background .15s,color .15s;
+}
+:root[data-bg="paper"] .accent-pill{background:rgba(31,35,40,.08)}
+.accent-pill svg{width:13px;height:13px}
+.phonetic-row:hover .accent-pill{background:rgba(255,255,255,.16);color:var(--text)}
+.phonetic-row .ipa{
+  font-family:"Segoe UI","Lucida Sans Unicode","DejaVu Sans","Arial Unicode MS",sans-serif;
+  color:var(--muted);font-size:16px;font-weight:400;letter-spacing:.3px;
+}
+
+.bubei-mask-bars{margin-top:20px;min-height:54px;display:flex;flex-direction:column;justify-content:center;gap:10px;cursor:pointer}
+.bubei-mask-tip{font-size:14px;color:var(--faint);line-height:1.6;animation:fade .15s}
+.mask-bar{
+  height:22px;border-radius:8px;
+  background:linear-gradient(90deg, rgba(255,255,255,.07), rgba(255,255,255,.03));
+}
+:root[data-bg="paper"] .mask-bar{background:rgba(31,35,40,.06)}
+.mask-bar.lg{width:58%;max-width:280px}
+.mask-bar.sm{width:34%;max-width:160px}
+
+.front-examples{
+  position:relative;
+  min-height:84px;
+  padding:16px;border-radius:16px;margin-top:12px;
+  background:rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.05);
+  display:flex;flex-direction:column;justify-content:flex-start;
+  cursor:pointer;
+}
+:root[data-bg="paper"] .front-examples{background:rgba(255,255,255,.8);border-color:rgba(31,35,40,.06)}
+.front-examples .example{padding:0;border:0}
+.front-examples .example .en{font-size:18px;line-height:1.65;color:var(--text);font-weight:400}
+.front-examples .example .zh{font-size:16px;line-height:1.6;color:var(--text)}
+.ex-zh-collapse{
+  display:grid;grid-template-rows:0fr;opacity:0;margin-top:0;
+  transition:grid-template-rows .28s cubic-bezier(.22,1,.36,1), opacity .22s ease, margin-top .28s ease;
+}
+.ex-zh-collapse.open{grid-template-rows:1fr;opacity:1;margin-top:8px}
+.ex-zh-collapse > div{overflow:hidden}
+.front-examples .zh-hl,.bubei-ex-card .zh-hl{color:var(--text);font-weight:700}
+
+/* 多音节词头：用不可见原词占位锁死宽度（右边四个点纹丝不动），真实音节文字按精确比例缩放到完全等宽 */
+.bubei-word-slot{
+  position:relative;display:inline-flex;align-items:center;height:54px;
+}
+.word-width-ghost{
+  visibility:hidden;pointer-events:none;white-space:nowrap;
+}
+.spelling-syl-layer{
+  position:absolute;left:0;top:50%;white-space:nowrap;
+  transform-origin:left center;
+  transform:translateY(-50%) scale(var(--syl-scale, 1));
+}
+.word-reveal-scaled{
+  animation:word-reveal-scaled .34s cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes word-reveal-scaled{
+  from{opacity:0;filter:blur(6px);transform:translateY(calc(-50% + 4px)) scale(var(--syl-scale, 1))}
+  to{opacity:1;filter:blur(0);transform:translateY(-50%) scale(var(--syl-scale, 1))}
+}
+.syl-dot{
+  display:inline;
+  position:relative;top:2px;margin:0 1px;
+  color:var(--muted);font-weight:400;
+  animation:syl-pop .28s cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes syl-pop{
+  from{opacity:0}
+  to{opacity:1}
+}
+
+/* 例句播放中左侧空隙声波图标（两条向右弧线） */
+.ex-wave{
+  position:absolute;left:5px;top:22px;width:13px;height:13px;
+  color:var(--muted);display:grid;place-items:center;pointer-events:none;
+}
+.ex-wave svg{width:13px;height:13px}
+.ex-wave .w1{animation:wave-blink 1s ease-in-out infinite}
+.ex-wave .w2{animation:wave-blink 1s ease-in-out .25s infinite}
+@keyframes wave-blink{0%,100%{opacity:.25}50%{opacity:1}}
+
+.front-hint{
+  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+  padding:24px 0 24px;
+}
+.bubei-bulb-wrap{
+  border:0;background:transparent;display:flex;flex-direction:column;align-items:center;gap:10px;
+  color:var(--faint);font-size:13px;cursor:pointer;padding:6px 12px;
+}
+.bubei-bulb{
+  width:46px;height:46px;border-radius:50%;
+  background:rgba(255,255,255,.08);color:var(--muted);
+  display:grid;place-items:center;transition:background .15s;
+}
+:root[data-bg="paper"] .bubei-bulb{background:rgba(31,35,40,.07)}
+.bubei-bulb-wrap:hover .bubei-bulb{background:rgba(255,255,255,.14);color:var(--text)}
+.bubei-bulb svg{width:20px;height:20px}
+
+.front-bottom-bar{
+  display:grid;grid-template-columns:1fr 1fr;gap:16px;
+  padding-bottom:calc(28px + env(safe-area-inset-bottom));
+}
+
+/* 答案详情页：上方例句卡高度自适应，下方拓展卡填满到底部打分栏上方且底边锁死 */
+.bubei-answer-wrap{
+  max-width:640px;margin:0 auto;
+  min-height:calc(100dvh - 52px);
+  padding:0 16px calc(var(--ratebar-h, calc(116px + env(safe-area-inset-bottom))) + 14px);
+  display:flex;flex-direction:column;
+}
+.bubei-answer{flex:1;display:flex;flex-direction:column}
+.bubei-defs{margin:2px 0 10px;padding:0 16px;display:flex;flex-direction:column;gap:4px}
+.bubei-def-line{display:flex;align-items:baseline;gap:6px;font-size:16px;line-height:1.45}
+.bubei-pos{flex:none;color:var(--muted);font-size:15px;font-weight:500}
+.bubei-zh-group{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.bubei-zh{color:var(--text);padding-bottom:2px;border-bottom:1px dashed rgba(255,255,255,.22)}
+.bubei-zh.primary-def{font-weight:600;color:#fff}
+.bubei-zh.normal-def{font-weight:400;color:var(--text)}
+.bubei-zh.secondary-def{font-weight:400;color:var(--muted)}
+:root[data-bg="paper"] .bubei-zh{border-bottom-color:rgba(31,35,40,.22)}
+
+.bubei-syn-list{display:flex;flex-direction:column;gap:14px}
+.bubei-syn-group{display:flex;flex-direction:column;gap:5px}
+.bubei-syn-label{font-size:15px;color:var(--faint);line-height:1.45}
+.bubei-syn-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 0;font-size:19px;line-height:1.6;color:var(--text)}
+.bubei-syn-self{color:var(--muted)}
+.bubei-syn-sep{color:var(--faint);margin:0 8px}
+
+.bubei-derived-row{
+  display:flex;align-items:baseline;gap:12px;font-size:19px;line-height:1.65;
+  padding-left:0;position:relative;
+}
+.bubei-derived-w{flex:none;font-weight:400;color:var(--text)}
+.bubei-tri{position:absolute;left:-12px;color:var(--primary);font-size:12px}
+.bubei-derived-def{flex:1;min-width:0;display:flex;align-items:baseline;gap:5px;overflow:hidden}
+.bubei-derived-pos{flex:none;color:var(--text);font-size:18px}
+.bubei-derived-zh{flex:1;min-width:0;color:var(--text);font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bubei-exam-tag{
+  flex:none;margin-left:auto;font-size:12px;color:var(--faint);
+  background:rgba(255,255,255,.06);padding:2px 6px;border-radius:4px;
+}
+.bubei-root-box{display:flex;flex-direction:column;gap:12px;font-size:19px;color:var(--text)}
+.bubei-root-line{display:flex;align-items:center;gap:8px}
+.bubei-root-badge{font-size:13px;color:var(--muted);background:rgba(255,255,255,.08);padding:2px 7px;border-radius:4px}
+.bubei-root-origin{color:var(--text);font-size:19px;line-height:1.75;margin:4px 0 0}
+
+.bubei-card{
+  background:rgba(255,255,255,.055);
+  border:1px solid rgba(255,255,255,.05);
+  border-radius:16px;
+  padding:16px;
+  margin-top:12px;
+}
+:root[data-bg="paper"] .bubei-card{background:rgba(255,255,255,.84);border-color:rgba(31,35,40,.06)}
+.bubei-ex-card{
+  position:relative;
+  min-height:80px;
+  margin-top:6px;
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  cursor:pointer;
+}
+.bubei-ex-card .example{padding:0;border:0}
+.bubei-ex-card .example .en{font-size:18px;line-height:1.6;font-weight:400;color:rgba(236,238,242,.88)}
+.bubei-ex-card .example .en .w.hw,.front-examples .example .en .w.hw{font-weight:700;color:#ffffff}
+.bubei-ex-card .example .zh{font-size:16px;color:var(--text);margin-top:6px}
+
+.bubei-sub-card{
+  flex:1;
+  min-height:240px;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:12px;
+}
+.bubei-sub-viewport{
+  flex:1;
+  min-height:0;
+  overflow:hidden;
+  margin:0 -14px;
+}
+.bubei-sub-track{
+  display:flex;
+  height:100%;
+  transition:transform .28s cubic-bezier(.22,1,.36,1);
+  will-change:transform;
+}
+.bubei-sub-panel{
+  flex:0 0 100%;
+  min-width:0;
+  height:100%;
+  overflow-y:auto;
+  scrollbar-width:none;
+  padding:0 14px;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+}
+.bubei-sub-panel::-webkit-scrollbar{display:none}
+.bubei-empty-sub{
+  flex:1;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:14px;
+  color:var(--faint);
+}
+.bubei-phrase-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 12px;font-size:18px;line-height:1.65}
+.bubei-phrase-en{color:var(--text);padding-bottom:2px;border-bottom:1px dashed rgba(255,255,255,.22)}
+:root[data-bg="paper"] .bubei-phrase-en{border-bottom-color:rgba(31,35,40,.22)}
+.bubei-phrase-zh{color:var(--text);font-size:18px}
+
+.bubei-sub-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-top:8px}
+.bubei-sub-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.bubei-sub-tabs button{
+  border:0;background:transparent;color:var(--faint);
+  font-size:12px;font-weight:500;padding:5px 11px;border-radius:8px;cursor:pointer;transition:all .15s;
+}
+.bubei-sub-tabs button:hover{color:var(--muted)}
+.bubei-sub-tabs button.active{background:rgba(255,255,255,.1);color:var(--text)}
+:root[data-bg="paper"] .bubei-sub-tabs button.active{background:rgba(31,35,40,.08)}
+
+.bubei-sub-icons{display:flex;align-items:center;gap:6px}
+.bubei-sub-icons button{
+  width:30px;height:30px;border-radius:50%;border:0;
+  background:rgba(255,255,255,.06);color:var(--muted);
+  display:grid;place-items:center;cursor:pointer;transition:all .15s;
+}
+.bubei-sub-icons button:hover{background:rgba(255,255,255,.12);color:var(--text)}
+.bubei-sub-icons button svg{width:15px;height:15px}
+
+.bubei-note-card{cursor:pointer;font-size:14px;color:var(--muted);line-height:1.6}

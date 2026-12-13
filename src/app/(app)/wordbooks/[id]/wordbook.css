@@ -1,0 +1,186 @@
+.wb-header{padding:12px 0 18px;border-bottom:1px solid rgba(255,255,255,.07)}
+.wb-head-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wb-head-left{display:flex;align-items:center;gap:10px}
+.wb-header h2{margin:0;font-size:22px;font-weight:700;color:var(--text)}
+.wb-head-ops{display:flex;align-items:center;gap:8px}
+.book-toggle{
+  height:32px;padding:0 12px;border-radius:8px;
+  border:1px solid rgba(255,255,255,.12);background:transparent;
+  color:var(--muted);font-size:13px;font-weight:500;cursor:pointer;
+  transition:background .15s,color .15s,border-color .15s;
+}
+.book-toggle:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.book-toggle.on{border-color:rgba(77,184,156,.35);background:rgba(77,184,156,.12);color:#4db89c}
+.wb-bar{height:3px;max-width:360px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.wb-bar i{display:block;height:100%;border-radius:999px;background:#4db89c}
+/* 工具栏：极简下划线筛选 Tab，去掉泛滥的彩色圆角矩形 */
+.toolbar{display:flex;flex-direction:column;gap:10px;margin:12px 0 10px}
+.wb-filter-tabs{display:flex;align-items:center;gap:20px;border-bottom:1px solid rgba(255,255,255,.07);overflow-x:auto}
+.wb-ftab{
+  position:relative;display:inline-flex;align-items:baseline;gap:5px;
+  padding:10px 2px 11px;border:0;background:transparent;
+  color:var(--faint);font-size:14px;font-weight:500;cursor:pointer;white-space:nowrap;
+  transition:color .15s;
+}
+.wb-ftab:hover{color:var(--muted)}
+.wb-ftab.active{color:var(--text);font-weight:600}
+.wb-ftab.active::after{
+  content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
+  border-radius:999px;background:#4db89c;
+}
+.wb-ftab .cnt{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.toolbar .tools{--tool-h:38px;display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.toolbar .tools .search{flex:1 1 120px;min-width:0}
+.toolbar .tools .search .input{height:var(--tool-h);min-height:0;padding:0 10px 0 34px;border-radius:8px;font-size:14px;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08)}
+.toolbar .tools .dd.block{flex:none;width:auto;min-width:0}
+.toolbar .tools .dd.block .dd-btn{height:var(--tool-h);min-height:0;padding:0 8px 0 12px;border-radius:8px;font-size:14px;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08)}
+.toolbar .dir-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:var(--tool-h);height:var(--tool-h);padding:0;
+  border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(255,255,255,.04);color:var(--muted);cursor:pointer}
+.toolbar .dir-btn svg{width:16px;height:16px;transition:transform .15s}
+.toolbar .dir-btn.desc svg{transform:rotate(180deg)}
+.toolbar .dir-btn:hover:not(:disabled){color:var(--text);border-color:var(--primary)}
+.toolbar .dir-btn:disabled{opacity:.45;cursor:default}
+.toolbar .seg{flex:1 0 100%;display:flex}
+.toolbar .seg button{flex:1;min-height:32px;padding:0 10px;font-size:13px}
+@media (min-width:768px){
+  .toolbar .chips{grid-template-columns:repeat(5,96px)}
+  .toolbar .tools .search{flex:0 1 260px}
+  .toolbar .tools .dd.block{min-width:170px}
+  .toolbar .seg{flex:none;margin-left:auto}
+  .toolbar .seg button{flex:none}
+}
+/* 列表上方的一行操作提示 */
+.list-hint{font-size:11px;line-height:1.5;color:var(--faint);margin:0 0 6px}
+.pager{display:flex;justify-content:center;align-items:center;gap:8px;padding:14px;color:var(--muted);font-size:13px}
+.add-inline{display:flex;gap:8px;margin-top:10px}
+/* 紧凑单词行 + 进度饼图 */
+.list.dense .srow{position:relative;overflow:hidden;border-top:1px solid var(--border)}
+.list.dense .srow:first-child{border-top:0}
+.s-content{position:relative;display:flex;align-items:center;gap:10px;padding:10px 10px;min-height:46px;background:transparent;cursor:pointer;touch-action:pan-y;user-select:none;-webkit-user-select:none;transition:background .12s,opacity .12s}
+/* 拖动时整行内容让位给下层的操作按钮，词本身跟着手指走（.s-chip） */
+.srow.dragging .s-content{opacity:0}
+.s-content:hover{background:rgba(255,255,255,.03)}
+/* 「单词 + 释义」只占自己的宽度（放不下时释义省略），右边剩下的空白归 .tail：
+   遮罩模式下点这块揭开遮罩、点 .tail 进详情，两块的分界就是释义文字的右端 */
+.s-content .main{flex:0 1 auto;min-width:0;display:flex;align-items:baseline;gap:10px}
+.s-content .word{font-weight:600;font-size:15px;flex:none;cursor:inherit}
+.s-content .def{color:var(--muted);font-size:13px;flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 释义前的词性：与详情页同样的主色斜体，随释义字号缩放 */
+.s-content .def .pos{min-width:0;margin-right:5px;font-size:.92em}
+/* 行尾区域：释义右侧的空白 + 到期日 + 箭头，吃掉整行剩余宽度、撑满行高并贴到右边缘（负外边距抵掉行的内边距）。
+   「隐藏释义 / 隐藏英文」模式下「单词 + 释义」被用来揭开遮罩，进详情靠的是这一整块，不只是箭头 */
+.s-content .tail{position:relative;flex:1 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:-7px -12px -7px 0}
+/* 遮罩模式下两块的分界：.tail 左缘一道短竖线（不撑满行高，免得看起来像表格分栏），悬停时随箭头一起变主色 */
+.srow.masked .tail::before{content:"";position:absolute;left:0;top:50%;width:1px;height:14px;transform:translateY(-50%);background:var(--border-strong);transition:background .15s}
+.srow.masked .tail:hover::before{background:var(--primary)}
+/* 悬停提示「点击查看详情」：只在有鼠标的设备上占位与显示（触屏上 :hover 会在轻点后粘住，而且没有悬停这回事） */
+.s-content .tail .tip{display:none;font-size:11px;color:var(--primary);white-space:nowrap;opacity:0;transition:opacity .15s}
+@media (hover:hover){.s-content .tail .tip{display:inline}.s-content .tail:hover .tip{opacity:1}}
+.s-content .due{font-size:11px;color:var(--faint);white-space:nowrap}
+/* 箭头：图标只有 18px，点击区撑到 44×44 */
+.s-content .chev{flex:none;align-self:stretch;width:44px;padding:0;border:0;background:none;
+  display:flex;align-items:center;justify-content:center;color:var(--faint);cursor:pointer;
+  -webkit-tap-highlight-color:transparent;transition:color .15s}
+/* 鼠标悬在行尾区域任何位置都点亮箭头，提示这一整块都能进详情 */
+.s-content .tail:hover .chev{color:var(--primary)}
+.s-content .chev:active svg{transform:translateX(1px)}
+.s-content .chev svg{transition:transform .1s}
+/* 行首小喇叭：点击读单词，按下不触发滑动 / 长按 */
+.s-content .spk{flex:none;display:grid;place-items:center;width:28px;height:28px;margin:0 -6px 0 -4px;padding:0;border:0;border-radius:50%;background:none;color:var(--faint);cursor:pointer;transition:color .15s,background .15s,transform .05s}
+.s-content .spk svg{width:15px;height:15px}
+.s-content .spk:hover{color:var(--primary);background:var(--primary-soft)}
+.s-content .spk:active{transform:scale(.9)}
+/* 显示模式：被隐藏的一侧加模糊遮罩，点击「单词 + 释义」显示 / 再点收起 */
+.list.mode-en .def,.list.mode-zh .word{filter:blur(5px);opacity:.55;user-select:none;-webkit-user-select:none;transition:filter .15s,opacity .15s}
+.list.mode-en .srow.revealed .def,.list.mode-zh .srow.revealed .word{filter:none;opacity:1}
+@media (max-width:767px){.s-content .due{display:none}}
+.pie{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--c);box-sizing:border-box;flex:none;display:inline-block;background:conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0)}
+.pie.st-mastered{--c:#4db89c}.pie.st-learning{--c:rgba(236,238,242,.55)}.pie.st-new{--c:rgba(255,255,255,.22)}.pie.st-none{--c:rgba(255,255,255,.12)}
+/* 七种操作的颜色：拖拽按钮条、跟手卡片、多选操作栏三处同一套，与对应的状态色一致。
+   「删除」（只有自建词库）比「移出」重，用暗红与「重新记」的红区分开 */
+.s-opt.cancel,.s-chip.cancel,.sel-bar .act-cancel{--c:#94a3b8}
+.s-opt.bookmark,.s-chip.bookmark{--c:var(--primary)}
+.s-opt.reset,.s-chip.reset,.sel-bar .act-reset{--c:var(--st-red)}
+.s-opt.know,.s-chip.know,.sel-bar .act-know{--c:var(--st-yellow)}
+.s-opt.master,.s-chip.master,.sel-bar .act-master{--c:var(--st-green)}
+.s-opt.remove,.s-chip.remove,.sel-bar .act-remove{--c:#475569}
+.s-opt.delete,.s-chip.delete,.sel-bar .act-delete{--c:#991b1b}
+/* 拖动时露出的操作按钮条（顺序固定，等宽铺满整行；把词拖到哪个上面松手就执行哪个）。
+   不拖时用 visibility 藏而不是 display:none：拖拽判定按每个按钮的真实位置量，得一直有布局（第一下移动时还没来得及重画） */
+.s-opts{position:absolute;inset:0;display:flex;visibility:hidden}
+.srow.dragging .s-opts{visibility:visible}
+.s-opt{flex:1;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;background:var(--c);color:#fff;font-size:13px;font-weight:700;filter:brightness(.82);transition:filter .12s}
+.s-opt small{font-size:10px;font-weight:500;opacity:.85;white-space:nowrap}
+@media (max-width:359px){.s-opt small{display:none}}
+.s-opt.active{filter:brightness(1.08)}
+.s-opt.active::before{content:"";position:absolute;inset:0;border:2px solid rgba(255,255,255,.9);border-radius:6px;box-sizing:border-box;pointer-events:none}
+/* 跟手的小卡片：拖动时整行内容收成它，落在哪个按钮上就执行哪个。
+   挂在 body 上（固定定位），所以能拖出这一行、拖到页面任何地方；行外没有按钮，松手就是取消 */
+.s-chip{position:fixed;top:0;left:0;z-index:90;display:flex;align-items:center;gap:7px;max-width:min(50vw,280px);
+  padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--border-strong);
+  box-shadow:0 6px 18px rgba(16,24,40,.28);font-size:14px;font-weight:600;white-space:nowrap;
+  pointer-events:none;transition:none;will-change:transform}
+.s-chip .t{overflow:hidden;text-overflow:ellipsis}
+/* 卡片上写着松手会执行什么：颜色与身下那个按钮一致 */
+.s-chip .a{flex:none;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;color:#fff;background:var(--c)}
+.s-chip.on{border-color:var(--c)}
+/* 松手：卡片飞向按钮中心（取消则飞回按下的位置）并淡出 */
+.s-chip.dropping{transition:transform .18s ease-out,opacity .18s ease-out;opacity:0}
+@media (prefers-reduced-motion:reduce){.s-chip.dropping{transition:opacity .18s}}
+/* 多选：长按进入，行首勾选圈，底部批量操作栏 */
+.s-check{width:20px;height:20px;border-radius:50%;border:2px solid var(--border-strong);box-sizing:border-box;flex:none;display:inline-flex;align-items:center;justify-content:center;transition:.12s}
+.s-check.on{background:var(--primary);border-color:var(--primary)}
+/* 勾选圈在 .tail 里，.tail 的负外边距贴到了行的右缘，这里补回行的内边距，位置与原来一致 */
+.s-content .tail .s-check{margin-right:12px}
+.s-check.on::after{content:"";width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
+.srow.checked .s-content,.srow.checked .s-content:hover{background:var(--primary-soft)}
+.srow.selecting .s-content{cursor:default}
+.sel-bar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-top:1px solid var(--border);padding:8px 12px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(16,24,40,.08);animation:pop .2s ease-out}
+.sel-bar .inner{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
+/* 两行借用了列表行的 .row（上下内边距与分隔线保留），左右 16px 内边距去掉：操作栏自己已经留了边，再缩进一层，窄屏上按钮就放不下 */
+.sel-bar .row{display:flex;gap:8px;align-items:center;padding-left:0;padding-right:0}
+.sel-bar .sel-count{font-weight:700;font-size:14px;white-space:nowrap}
+.sel-bar .row .grow{text-align:right}
+/* 多选「加入词库」：不改学习状态，和下面一排彩色的状态操作分开放在第一行右边；手机上提示文字隐藏，靠 margin 推到最右 */
+.sel-bar .sel-collect{flex:none;margin-left:auto}
+.sel-bar .sel-collect svg{width:16px;height:16px}
+/* 操作按钮与拖拽按钮条同一套：顺序、文字、下面一行小字说明、颜色与亮度都一样（只少「书签」），等宽铺满一排。
+   .btn 默认左右各 18px 内边距、不换行，自建词库六个按钮在 390px 宽的手机上就挤出屏幕：允许收窄到比内容还窄（min-width:0）、
+   内边距收小；窄屏再收紧间距、字小一号，320px 宽时说明那行与拖拽按钮条一样藏起来 */
+.sel-bar .acts .btn{flex:1 1 0;min-width:0;min-height:48px;padding:0 4px;flex-direction:column;gap:1px;background:var(--c);color:#fff;font-size:15px;font-weight:700;filter:brightness(.82);transition:filter .12s,transform .05s,opacity .15s}
+.sel-bar .acts .btn small{font-size:11px;font-weight:500;opacity:.85;white-space:nowrap;overflow:hidden;max-width:100%}
+.sel-bar .acts .btn:not(:disabled):hover{filter:brightness(1)}
+@media (max-width:400px){.sel-bar .acts{gap:6px}.sel-bar .acts .btn{font-size:14px;padding:0 2px}.sel-bar .acts .btn small{font-size:10px}}
+@media (max-width:359px){.sel-bar .acts .btn small{display:none}}
+.sel-bar .btn:disabled{opacity:.45;cursor:not-allowed}
+.page.has-selbar{padding-bottom:150px}
+@media (max-width:767px){.sel-bar{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom));padding-bottom:10px}.sel-bar .row .grow{display:none}}
+.pager{flex-wrap:wrap}
+.pager .more{width:100%;text-align:center;font-size:12px;color:var(--faint);min-height:20px}
+
+/* ---------- 词库书签（需求 3.3.5） ---------- */
+/* 词库名旁边的「跳到书签」图标：点击区 40×40，图标 18px */
+.head-card .bm-go{flex:none;width:40px;height:40px;margin:-9px -8px -9px 0;padding:0;border:0;background:none;border-radius:50%;
+  display:grid;place-items:center;color:var(--primary);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .15s,transform .05s}
+.head-card .bm-go svg{width:18px;height:18px}
+.head-card .bm-go:hover{background:var(--primary-soft)}
+.head-card .bm-go:active{transform:scale(.9)}
+/* 书签所在的行：左侧一道主色竖条，安静但一眼能认出来 */
+.srow.bookmarked .s-content{box-shadow:inset 3px 0 0 var(--primary)}
+/* 跳过去之后闪一下，告诉用户落在哪儿了 */
+.srow.bm-flash .s-content{animation:bm-flash 1.6s ease-out}
+@keyframes bm-flash{0%,55%{background:var(--primary-soft)}100%{background:var(--card)}}
+@media (prefers-reduced-motion:reduce){.srow.bm-flash .s-content{animation:none;background:var(--primary-soft)}}
+.pager .btn-ghost{margin-left:10px}
+
+/* ---------- 回到顶部 ---------- */
+.to-top{position:fixed;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:25;
+  width:44px;height:44px;border-radius:50%;border:1px solid var(--border);background:var(--card);color:var(--muted);
+  display:grid;place-items:center;cursor:pointer;box-shadow:var(--shadow);-webkit-tap-highlight-color:transparent;
+  animation:pop .18s ease-out;transition:color .15s,border-color .15s,transform .05s}
+.to-top svg{width:20px;height:20px}
+.to-top:hover{color:var(--primary);border-color:var(--primary)}
+.to-top:active{transform:scale(.92)}
+/* 手机端让开底部 Tab 栏 */
+@media (max-width:767px){.to-top{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px)}}
+@media (prefers-reduced-motion:reduce){.to-top{animation:none}}

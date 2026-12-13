@@ -1,0 +1,113 @@
+/* 极简暗夜词库列表：低饱和克制配色、无封面、进度条严格对齐 */
+.books-tabs .tabs-wrap{margin-top:4px}
+.books-panel{padding-top:10px}
+.books-empty{padding:40px 12px;text-align:center;color:var(--faint)}
+.books-empty p{margin:0 0 14px}
+.books-empty .btn-row{justify-content:center}
+
+.book-list{
+  border-top:1px solid rgba(255,255,255,.07);
+}
+.book-row{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  padding:16px 6px;
+  border-bottom:1px solid rgba(255,255,255,.06);
+  cursor:pointer;
+  transition:background .15s;
+}
+.book-row:hover{background:rgba(255,255,255,.03)}
+.book-row .main{flex:1;min-width:0}
+.book-head{
+  display:flex;align-items:baseline;justify-content:space-between;gap:12px;
+}
+.book-row .title{font-size:16px;font-weight:600;color:var(--text)}
+.book-meta{font-size:13px;color:var(--faint);font-variant-numeric:tabular-nums;white-space:nowrap}
+.book-bar{
+  margin-top:10px;
+  height:3px;width:100%;max-width:420px;
+  border-radius:999px;
+  background:rgba(255,255,255,.08);
+  overflow:hidden;
+}
+.book-bar i{
+  display:block;height:100%;border-radius:999px;
+  background:#4db89c;
+  transition:width .25s ease;
+}
+
+.book-row .ops{display:flex;align-items:center;gap:8px;flex:none}
+.book-toggle{
+  height:32px;padding:0 12px;border-radius:8px;
+  border:1px solid rgba(255,255,255,.12);
+  background:transparent;
+  color:var(--muted);font-size:13px;font-weight:500;
+  cursor:pointer;transition:background .15s,color .15s,border-color .15s;
+}
+.book-toggle:hover{background:rgba(255,255,255,.06);color:var(--text)}
+.book-toggle.on{
+  border-color:rgba(77,184,156,.35);
+  background:rgba(77,184,156,.12);
+  color:#4db89c;
+}
+.book-row .del{color:var(--faint)}
+.book-row .del:hover{color:var(--danger)}
+.book-row .chev{color:var(--faint);display:inline-flex;align-items:center}
+
+.page-head .btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
+
+/* 我的生词：统一暗夜单词列表 */
+.mywords-toolbar{
+  display:flex;align-items:center;gap:10px;
+  margin-bottom:12px;
+}
+.mywords-add{
+  flex:1;display:flex;align-items:center;gap:8px;min-width:0;
+}
+.mywords-input{
+  flex:1;height:36px;padding:0 12px;font-size:14px;
+}
+.mywords-list{
+  border-top:1px solid rgba(255,255,255,.07);
+}
+.myword-row{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:13px 6px;
+  border-bottom:1px solid rgba(255,255,255,.06);
+  cursor:pointer;
+  transition:background .15s;
+}
+.myword-row:hover{background:rgba(255,255,255,.03)}
+.myword-main{flex:1;min-width:0}
+.myword-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.myword-spelling{
+  font-family:var(--font-inter),"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-size:17px;font-weight:600;color:var(--text);
+}
+.myword-ipa{
+  font-family:"Segoe UI","Lucida Sans Unicode","DejaVu Sans","Arial Unicode MS",sans-serif;
+  font-size:13px;color:var(--faint);
+}
+.myword-spk{
+  width:24px;height:24px;border:0;border-radius:6px;
+  background:transparent;color:var(--faint);
+  display:inline-flex;align-items:center;justify-content:center;
+  cursor:pointer;transition:color .15s;
+}
+.myword-spk:hover{color:var(--text)}
+.myword-spk svg{width:14px;height:14px}
+.myword-def{
+  margin-top:4px;font-size:14px;color:var(--muted);line-height:1.45;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.myword-pos{margin-right:6px;color:var(--faint)}
+.myword-ops{display:flex;align-items:center;gap:8px;flex:none}
+.myword-st{font-size:12px;color:var(--faint)}
+.myword-st.mastered{color:#4db89c}
+.myword-del{
+  width:28px;height:28px;border:0;border-radius:8px;
+  background:transparent;color:var(--faint);font-size:18px;line-height:1;
+  display:grid;place-items:center;cursor:pointer;
+  opacity:.45;transition:opacity .15s,color .15s,background .15s;
+}
+.myword-row:hover .myword-del{opacity:1}
+.myword-del:hover{color:var(--danger);background:rgba(255,255,255,.06)}

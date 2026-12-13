@@ -1,0 +1,123 @@
+/* 《不背单词》风小结页（1:1 复刻截图） */
+.bubei-summary{
+  max-width:640px;
+  min-height:100dvh;
+  margin:0 auto;
+  display:flex;
+  flex-direction:column;
+  padding-bottom:calc(132px + env(safe-area-inset-bottom));
+}
+
+.summary-top{
+  position:sticky;top:0;z-index:10;
+  height:56px;padding:0 16px;
+  display:flex;align-items:center;justify-content:space-between;
+  background:transparent;
+}
+.summary-title{
+  font-size:17px;font-weight:500;color:var(--text);margin:0;
+}
+.summary-icon-btn{
+  width:38px;height:38px;border:0;border-radius:10px;
+  background:transparent;color:var(--text);
+  display:grid;place-items:center;cursor:pointer;
+  transition:background .15s,color .15s;
+}
+.summary-icon-btn:hover{background:rgba(255,255,255,.07)}
+.summary-icon-btn svg{width:22px;height:22px}
+
+.summary-tip{
+  margin:10px 20px 12px;
+  height:38px;border-radius:10px;
+  background:rgba(255,255,255,.055);
+  color:var(--muted);font-size:13px;
+  display:flex;align-items:center;justify-content:center;gap:6px;
+}
+
+.summary-list{
+  flex:1;display:flex;flex-direction:column;
+}
+.summary-empty{
+  padding:80px 20px;text-align:center;color:var(--faint);font-size:15px;
+}
+
+.summary-row{
+  padding:16px 24px;
+  cursor:pointer;
+  transition:background .15s;
+}
+.summary-row:hover{background:rgba(255,255,255,.03)}
+.summary-row.open{
+  background:rgba(0,0,0,.22);
+  padding:18px 24px;
+}
+
+.summary-collapsed{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+}
+.summary-word{
+  font-family:var(--font-inter),"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-size:19px;font-weight:600;color:var(--text);line-height:1.35;
+}
+.summary-due{
+  font-size:14px;color:var(--faint);white-space:nowrap;
+}
+
+.summary-expanded{
+  display:flex;align-items:flex-end;justify-content:space-between;gap:16px;
+}
+.summary-exp-main{flex:1;min-width:0}
+.summary-exp-head{
+  display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;
+}
+.summary-ipa{
+  font-family:"Segoe UI","Lucida Sans Unicode","DejaVu Sans","Arial Unicode MS",sans-serif;
+  font-size:15px;color:var(--faint);
+}
+.summary-defs{
+  margin-top:8px;display:flex;flex-direction:column;gap:4px;
+}
+.summary-def-line{
+  font-size:14px;line-height:1.5;color:var(--muted);
+  display:flex;align-items:baseline;gap:6px;
+}
+.summary-pos{color:var(--muted);flex:none}
+
+.summary-star{
+  flex:none;width:32px;height:32px;border:0;border-radius:8px;
+  background:transparent;color:var(--faint);
+  display:grid;place-items:center;cursor:pointer;
+  transition:color .15s,background .15s;
+}
+.summary-star:hover{color:#f0b84c;background:rgba(255,255,255,.06)}
+.summary-star svg{width:20px;height:20px}
+
+.summary-footer{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;
+  max-width:640px;margin:0 auto;
+  padding:14px 24px calc(24px + env(safe-area-inset-bottom));
+  background:linear-gradient(to top, rgba(14,14,20,.98) 70%, rgba(14,14,20,0));
+}
+.summary-count{
+  text-align:center;font-size:13px;color:var(--faint);margin-bottom:14px;
+}
+.summary-count b{color:var(--text);font-weight:600;margin:0 2px}
+.summary-actions{
+  display:grid;grid-template-columns:1fr 1fr;gap:16px;
+}
+.summary-btn{
+  height:48px;border-radius:999px;
+  display:flex;align-items:center;justify-content:center;
+  font-size:16px;font-weight:600;text-decoration:none;
+  transition:opacity .15s,background .15s;
+}
+.summary-btn.primary{
+  background:#f0b84c;color:#171820;
+}
+.summary-btn.primary:hover{opacity:.92}
+.summary-btn.ghost{
+  background:rgba(255,255,255,.03);
+  border:1px solid rgba(255,255,255,.16);
+  color:var(--text);
+}
+.summary-btn.ghost:hover{background:rgba(255,255,255,.08)}

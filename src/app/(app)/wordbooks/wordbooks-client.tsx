@@ -1,0 +1,311 @@
+"use client";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import AppShell from "@/components/AppShell";
+import SwipeTabs from "@/components/SwipeTabs";
+import { IconChevron, IconSpeaker } from "@/components/Icons";
+import { useToast } from "@/components/Toast";
+import { api } from "@/lib/client/api";
+import { useMe } from "@/lib/client/useMe";
+import { speakWord, voiceKeyOf } from "@/lib/client/speech";
+import "./wordbooks.css";
+
+type Book = {
+  id: string;
+  name: string;
+  type: "builtin" | "import" | "custom";
+  wordCount: number;
+  learned: number;
+  mastered: number;
+  removed: number;
+  isCurrent: boolean;
+  createdAt: string;
+  ownProgress: boolean;
+};
+
+type MyWord = {
+  wordId: string;
+  spelling: string;
+  display: string | null;
+  phonetic: string;
+  pos: string;
+  def: string;
+  status: string;
+};
+
+const tabKey = (userId: string) => `aiword.wordbooks.tab.${userId}`;
+
+/** 极简暗夜词库页：「正在学习」「我的生词（统一生词列表）」「内置词库」 */
+export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: number }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  const { me, settings } = useMe();
+  const [books, setBooks] = useState<Book[] | null>(initial);
+  const [myWords, setMyWords] = useState<MyWord[] | null>(null);
+  const [myBookId, setMyBookId] = useState<string | null>(null);
+  const [myIsCurrent, setMyIsCurrent] = useState(false);
+  const [quickInput, setQuickInput] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [tab, setTabState] = useState(0);
+  const picked = useRef(false);
+
+  const loadBooks = useCallback(
+    () =>
+      api<{ wordbooks: Book[] }>("/api/wordbooks")
+        .then((r) => setBooks(r.wordbooks))
+        .catch((e) => toast((e as Error).message)),
+    [toast],
+  );
+
+  const loadMyWords = useCallback(
+    () =>
+      api<{ words: MyWord[]; bookId: string | null; isCurrent: boolean }>("/api/my-words")
+        .then((r) => {
+          setMyWords(r.words);
+          setMyBookId(r.bookId);
+          setMyIsCurrent(r.isCurrent);
+        })
+        .catch((e) => toast((e as Error).message)),
+    [toast],
+  );
+
+  useEffect(() => {
+    loadMyWords();
+  }, [loadMyWords]);
+
+  const activeBooks = (books ?? []).filter((b) => b.isCurrent);
+  const builtin = (books ?? []).filter((b) => b.type === "builtin");
+
+  useEffect(() => {
+    if (!books || !me || picked.current) return;
+    picked.current = true;
+    let saved: number | null = null;
+    try {
+      const v = localStorage.getItem(tabKey(me.id));
+      if (v !== null && /^[0-2]$/.test(v)) saved = Number(v);
+    } catch { /* ignore */ }
+    setTabState(saved ?? (books.some((b) => b.isCurrent) ? 0 : 1));
+  }, [books, me]);
+
+  const setTab = (i: number) => {
+    setTabState(i);
+    if (me) {
+      try { localStorage.setItem(tabKey(me.id), String(i)); } catch { /* ignore */ }
+    }
+  };
+
+  async function toggleStudy(bookId: string, name: string) {
+    try {
+      const r = await api<{ added: boolean }>("/api/wordbooks/current", {
+        method: "PUT",
+        json: { wordbookId: bookId, action: "toggle" },
+      });
+      toast(r.added ? `已加入学习「${name}」` : `已移出「${name}」`);
+      loadBooks();
+      loadMyWords();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
+  async function addQuickWord(e: React.FormEvent) {
+    e.preventDefault();
+    const sp = quickInput.trim();
+    if (!sp || adding) return;
+    setAdding(true);
+    try {
+      const r = await api<{ added: boolean; spelling: string }>("/api/my-words", {
+        method: "POST",
+        json: { spelling: sp },
+      });
+      setQuickInput("");
+      toast(r.added ? `已加入「${r.spelling}」` : `「${r.spelling}」已在生词中`);
+      loadMyWords();
+      loadBooks();
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  async function removeMyWord(w: MyWord) {
+    try {
+      await api("/api/my-words", { method: "DELETE", json: { wordId: w.wordId } });
+      setMyWords((prev) => prev ? prev.filter((x) => x.wordId !== w.wordId) : prev);
+      toast(`已移出「${w.display ?? w.spelling}」`);
+      loadBooks();
+    } catch (err) {
+      toast((err as Error).message);
+    }
+  }
+
+  const filteredMyWords = useMemo(() => {
+    if (!myWords) return [];
+    const q = quickInput.trim().toLowerCase();
+    if (!q) return myWords;
+    return myWords.filter((w) => w.spelling.toLowerCase().includes(q) || w.def.includes(q));
+  }, [myWords, quickInput]);
+
+  const vk = voiceKeyOf(settings.accent, settings.voice);
+
+  const renderRow = (b: Book) => {
+    const pct = b.wordCount ? Math.min(100, (b.learned / b.wordCount) * 100) : 0;
+    return (
+      <div className="row book-row" key={b.id} onClick={() => router.push(`/wordbooks/${b.id}`)}>
+        <div className="main">
+          <div className="book-head">
+            <span className="title">{b.type === "builtin" ? b.name : "我的生词"}</span>
+            <span className="book-meta">
+              {b.learned} / {b.wordCount} 词
+            </span>
+          </div>
+          <div className="book-bar">
+            <i style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+        <div className="ops" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={"book-toggle" + (b.isCurrent ? " on" : "")}
+            onClick={() => toggleStudy(b.id, b.type === "builtin" ? b.name : "我的生词")}
+          >
+            {b.isCurrent ? "在学 ✓" : "加入学习"}
+          </button>
+          <span className="chev"><IconChevron /></span>
+        </div>
+      </div>
+    );
+  };
+
+  const labels = [
+    activeBooks.length ? `正在学习 ${activeBooks.length}` : "正在学习",
+    myWords?.length ? `我的生词 ${myWords.length}` : "我的生词",
+    builtin.length ? `内置词库 ${builtin.length}` : "内置词库",
+  ];
+
+  return (
+    <AppShell nav="books">
+      <main className="page medium">
+        <div className="page-head">
+          <div>
+            <h1 className="page-title">词库</h1>
+          </div>
+          <div className="btn-row">
+            <Link className="btn btn-secondary" href="/vocab-test">测词汇量 · 批量标熟</Link>
+            <Link className="btn btn-secondary" href="/import">导入词表</Link>
+          </div>
+        </div>
+        {!books ? <p className="muted">加载中…</p> : (
+          <div className="books-tabs">
+            <SwipeTabs tabs={labels} index={tab} onChange={setTab}>
+              <div className="books-panel">
+                {activeBooks.length ? (
+                  <div className="book-list">{activeBooks.map((b) => renderRow(b))}</div>
+                ) : (
+                  <div className="books-empty">
+                    <p>还没有选择正在学习的词库</p>
+                    <div className="btn-row">
+                      <button className="btn btn-secondary btn-sm" type="button" onClick={() => setTab(2)}>选内置词库</button>
+                      <button className="btn btn-secondary btn-sm" type="button" onClick={() => setTab(1)}>看我的生词</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="books-panel">
+                <div className="mywords-toolbar">
+                  <form className="mywords-add" onSubmit={addQuickWord}>
+                    <input
+                      className="input mywords-input"
+                      placeholder="搜索生词，或输入英文回车直接收入生词…"
+                      value={quickInput}
+                      onChange={(e) => setQuickInput(e.target.value)}
+                      maxLength={60}
+                    />
+                    {quickInput.trim() && /^[a-zA-Z][a-zA-Z\s'-]*$/.test(quickInput.trim()) && (
+                      <button type="submit" className="book-toggle on" disabled={adding}>
+                        {adding ? "加入中…" : "+ 加入生词"}
+                      </button>
+                    )}
+                  </form>
+                  {myBookId && (
+                    <button
+                      type="button"
+                      className={"book-toggle" + (myIsCurrent ? " on" : "")}
+                      onClick={() => toggleStudy(myBookId, "我的生词")}
+                    >
+                      {myIsCurrent ? "在学 ✓" : "加入学习"}
+                    </button>
+                  )}
+                </div>
+
+                {myWords === null ? (
+                  <p className="muted">加载中…</p>
+                ) : filteredMyWords.length ? (
+                  <div className="mywords-list">
+                    {filteredMyWords.map((w) => (
+                      <div
+                        className="myword-row"
+                        key={w.wordId}
+                        onClick={() => router.push(`/word/${encodeURIComponent(w.spelling)}`)}
+                      >
+                        <div className="myword-main">
+                          <div className="myword-head">
+                            <span className="myword-spelling">{w.display ?? w.spelling}</span>
+                            {w.phonetic && <span className="myword-ipa">/{w.phonetic.replace(/^\/|\/$/g, "")}/</span>}
+                            <button
+                              type="button"
+                              className="myword-spk"
+                              aria-label="播放发音"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                speakWord(w.spelling, vk);
+                              }}
+                            >
+                              <IconSpeaker />
+                            </button>
+                          </div>
+                          {(w.pos || w.def) && (
+                            <div className="myword-def">
+                              {w.pos && <span className="myword-pos">{w.pos}</span>}
+                              <span>{w.def}</span>
+                            </div>
+                          )}
+                        </div>
+                        <div className="myword-ops" onClick={(e) => e.stopPropagation()}>
+                          {w.status === "mastered" && <span className="myword-st mastered">已掌握</span>}
+                          {w.status === "learning" && <span className="myword-st">学习中</span>}
+                          <button
+                            type="button"
+                            className="myword-del"
+                            title="移出生词"
+                            aria-label="移出生词"
+                            onClick={() => removeMyWord(w)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="books-empty">
+                    <p>{quickInput.trim() ? "没有匹配的生词，按回车可直接加入" : "还没有收集生词——网页标星、导入词表及后续划词都会汇总在这里"}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="books-panel">
+                {builtin.length ? (
+                  <div className="book-list">{builtin.map((b) => renderRow(b))}</div>
+                ) : <div className="books-empty"><p className="faint">暂无内置词库</p></div>}
+              </div>
+            </SwipeTabs>
+          </div>
+        )}
+      </main>
+    </AppShell>
+  );
+}
