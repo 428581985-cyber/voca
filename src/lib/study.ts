@@ -14,6 +14,7 @@ import { getSettings } from "./settings";
 import { RUN_MAX_EXAMPLES } from "./run-plan";
 import { quotaFull, quotaFullMessage, type BookQuota } from "./wordbook-quota";
 import { fetchAndCacheExamples } from "./youdao-examples";
+import { RICH_SOURCE, upgradeWordWithYoudaoRich } from "./youdao-rich";
 import { wordCategories } from "./categories-db";
 import type { WordCategory } from "./categories";
 import { hasLocked, lockedOf, withoutLocked, type LockedBlocks } from "./locked";
@@ -215,6 +216,20 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
   if (provider && !isFullAiRow(row)) {
     const full = await prisma.word.findUnique({ where: { id: word.id }, select: aiDetailSelect(provider) });
     row = full ? aiRowOf(full, provider) : null;
+  }
+  // 若词条还没有升级为权威词源（例如清空旧 kajweb 后首次遇到、或插件新收的词），现场自动拉取并永久落库
+  const needRichUpgrade = word.id && (!row || !("source" in row) || (row as { source?: string | null }).source !== RICH_SOURCE);
+  if (needRichUpgrade && !row) {
+    const upgraded = await upgradeWordWithYoudaoRich(word.id, word.spelling);
+    if (upgraded) {
+      const [freshWord, freshAi] = await Promise.all([
+        prisma.word.findUnique({ where: { id: word.id }, select: { phonetic: true, translation: true } }),
+        prisma.word.findUnique({ where: { id: word.id }, select: aiDetailSelect("deepseek") }),
+      ]);
+      if (freshWord?.phonetic) word = { ...word, phonetic: freshWord.phonetic };
+      if (freshWord?.translation) word = { ...word, translation: freshWord.translation };
+      row = freshAi ? aiRowOf(freshAi, "deepseek") : row;
+    }
   }
   const book = useBookId ? await prisma.wordbook.findUnique({ where: { id: useBookId }, select: { name: true } }) : null;
   const view = wordView(word, isFullAiRow(row) ? row : null, provider);
