@@ -86,6 +86,8 @@ export async function getSettings(userId: string): Promise<UserSettings> {
 
 export async function saveSettings(userId: string, patch: unknown): Promise<UserSettings> {
   const p = SettingsSchema.partial().parse(patch);
+  // 防止设置页保存其他选项时把已有 extToken 误覆盖成空字符串
+  if (p.extToken === "") delete p.extToken;
   // 在数据库里合并，不要读出整份再写回：两个控件几乎同时保存时后写的会把先写的字段覆盖回旧值（审计 F177）
   await prisma.$executeRaw`UPDATE user_profile SET settings = COALESCE(settings, '{}'::jsonb) || ${JSON.stringify(p)}::jsonb WHERE id = ${userId}`;
   // 本次请求缓存的是保存之前的设置，作废掉，下面这次 getSettings 要读库里合并后的结果
