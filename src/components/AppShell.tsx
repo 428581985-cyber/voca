@@ -9,6 +9,7 @@ import WordSearch from "./WordSearch";
 import { IconBooks, IconSettings, IconStudy } from "./Icons";
 import { useUser } from "./UserContext";
 import { prefetchMyWords } from "@/lib/client/prefetch";
+import { APP_VERSION, checkVersion } from "@/lib/version";
 
 const NAV = [
   { key: "study", label: "学习", href: "/home", Icon: IconStudy },
@@ -23,10 +24,28 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
   const user = useUser();
   const pathname = usePathname();
   const [navLoading, setNavLoading] = useState(false);
+  const [newVer, setNewVer] = useState<string | null>(null);
 
   useEffect(() => {
     setNavLoading(false);
   }, [pathname]);
+
+  // 切回标签页时自动比对云端 /api/version，避免对着旧缓存页面测试反馈
+  useEffect(() => {
+    if (!APP_VERSION) return;
+    let lastCheck = 0;
+    const probe = () => {
+      if (document.visibilityState === "hidden") return;
+      if (Date.now() - lastCheck < 30_000) return;
+      lastCheck = Date.now();
+      checkVersion(APP_VERSION).then((r) => {
+        if (r.kind === "newer") setNewVer(r.version);
+      }).catch(() => {});
+    };
+    probe();
+    document.addEventListener("visibilitychange", probe);
+    return () => document.removeEventListener("visibilitychange", probe);
+  }, []);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -79,6 +98,17 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
       <TermsNotice />
       <div className={tabbar ? "has-tabbar" : undefined}>{children}</div>
       <RunPill />
+      {newVer && (
+        <button
+          type="button"
+          className="ver-update-pill"
+          title={`云端已部署新版：${newVer}`}
+          onClick={() => location.reload()}
+        >
+          发现新版本 ({newVer.split(" · ")[0]}) · 点击刷新
+        </button>
+      )}
+      {tabbar && APP_VERSION && <span className="ver-watermark" aria-label={`当前版本 ${APP_VERSION}`}>v {APP_VERSION}</span>}
       {tabbar && <nav className={"tabbar" + (hideHeader ? " always-show" : "")}>{links}</nav>}
     </>
   );

@@ -7,6 +7,7 @@ import { useToast } from "@/components/Toast";
 import { api } from "@/lib/client/api";
 import { resetMeCache, useMe } from "@/lib/client/useMe";
 import type { UserSettings } from "@/lib/settings";
+import { APP_VERSION, checkVersion } from "@/lib/version";
 import "./settings.css";
 
 function Seg<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
@@ -25,7 +26,18 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [tokenBusy, setTokenBusy] = useState(false);
+  const [verStatus, setVerStatus] = useState<string>("");
+  const [hasNewVer, setHasNewVer] = useState(false);
   useEffect(() => { setS(settings); }, [settings]);
+
+  async function handleCheckVersion() {
+    setVerStatus("检查中…");
+    const r = await checkVersion(APP_VERSION);
+    if (r.kind === "latest") { setVerStatus("已是最新版本"); setHasNewVer(false); }
+    else if (r.kind === "newer") { setVerStatus(`发现新版：${r.version}`); setHasNewVer(true); }
+    else if (r.kind === "offline") setVerStatus("当前离线");
+    else setVerStatus("检查失败");
+  }
 
   async function copyExtToken(regenerate = false) {
     if (tokenBusy) return;
@@ -94,6 +106,19 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="row setting"><div className="main"><div className="title">导出学习数据</div><div className="desc">JSON 格式备份</div></div><div className="ctl"><a className="btn btn-secondary btn-sm" href="/api/account/export" download>导出</a></div></div>
+              <div className="row setting">
+                <div className="main">
+                  <div className="title">当前版本</div>
+                  <div className="desc">{APP_VERSION || "开发模式"}{verStatus ? ` · ${verStatus}` : ""}</div>
+                </div>
+                <div className="ctl">
+                  {hasNewVer ? (
+                    <button className="btn btn-primary btn-sm" onClick={() => location.reload()}>刷新升级</button>
+                  ) : (
+                    <button className="btn btn-secondary btn-sm" onClick={handleCheckVersion}>检查更新</button>
+                  )}
+                </div>
+              </div>
               <div className="row setting"><div className="main"><div className="title">退出登录</div></div><div className="ctl"><button className="btn btn-secondary btn-sm" onClick={() => setLogoutOpen(true)}>退出</button></div></div>
             </div>
           </>

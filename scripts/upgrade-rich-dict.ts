@@ -15,7 +15,7 @@ import { getCurrentWordbookId } from "../src/lib/study";
 const args = new Set(process.argv.slice(2));
 const modeAll = args.has("--all");
 const clearLegacy = args.has("--clear-legacy");
-const CONCURRENCY = 6;
+const CONCURRENCY = 8;
 
 async function main() {
   const startAt = Date.now();

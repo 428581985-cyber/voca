@@ -1,14 +1,19 @@
+import { execSync } from "node:child_process";
 import type { NextConfig } from "next";
 
 /**
- * 当前版本（需求 3.5 设置「关于 → 版本」，lib/version.ts）：构建时刻的北京时间「2026-09-23 14:05」（与构建机器的时区无关）。
- * 写进 NEXT_PUBLIC_APP_VERSION，构建时内联进页面与服务端（/api/version 回的就是它）。先放进 process.env：
- * next build 的工作进程会重新读这个文件，继承到的值不变，页面与服务端不会差一分钟。
+ * 当前版本：Git 7 位短哈希 + 构建时刻北京时间（如「f467f79 · 12-14 19:55」）。
+ * 写进 NEXT_PUBLIC_APP_VERSION，构建时内联进页面与服务端（/api/version 回的就是它）。
  */
 function buildVersion(d: Date = new Date()): string {
-  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  const ts = `${p.month}-${p.day} ${p.hour}:${p.minute}`;
+  let sha = (process.env.GITHUB_SHA || process.env.COMMIT_SHA || process.env.EO_COMMIT_SHA || "").slice(0, 7);
+  if (!sha) {
+    try { sha = execSync("git rev-parse --short HEAD", { stdio: ["ignore", "pipe", "ignore"] }).toString().trim(); } catch { /* ignore */ }
+  }
+  return sha ? `${sha} · ${ts}` : ts;
 }
 const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION ||= buildVersion());
 
