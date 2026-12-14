@@ -91,13 +91,24 @@
   border-top:1px solid rgba(255,255,255,.07);
 }
 .myword-row{
-  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:13px 6px;
   border-bottom:1px solid rgba(255,255,255,.06);
   cursor:pointer;
-  transition:background .15s;
+  transition:background .12s,transform 60ms ease;
 }
 .myword-row:hover{background:rgba(255,255,255,.03)}
+.myword-row:active{transform:scale(.99)}
+.myword-pie{
+  width:15px;height:15px;border-radius:50%;
+  border:1.5px solid var(--c);box-sizing:border-box;
+  flex:none;display:inline-block;
+  background:conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0);
+}
+.myword-pie.st-mastered{--c:#4db89c}
+.myword-pie.st-learning{--c:rgba(236,238,242,.55)}
+.myword-pie.st-new{--c:rgba(255,255,255,.22)}
+.myword-pie.st-none{--c:rgba(255,255,255,.12)}
 .myword-main{flex:1;min-width:0}
 .myword-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .myword-spelling{

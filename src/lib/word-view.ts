@@ -7,7 +7,7 @@ import {
 import type { AiProvider } from "./ai/providers";
 
 /** word 表里展示要用的词典字段 */
-export type DictPart = { phonetic?: string | null; translation?: string | null; exchange?: string | null };
+export type DictPart = { phonetic?: string | null; translation?: string | null; definition?: string | null; exchange?: string | null };
 /** 某一家厂商表（word_ai_*）的一行；JSONB 列按契约解析 */
 export type AiInput = {
   phoneticUs?: string | null; phoneticUk?: string | null; core?: string | null;
@@ -111,8 +111,23 @@ function cleanPairs(list: AiPairs | null): AiPairs {
     .filter((p) => p.en && p.zh);
 }
 
+function inferPosFromDef(definition?: string | null, firstZh?: string): string {
+  if (definition) {
+    const m = definition.trim().match(/^([a-z]+\.)\s/i);
+    if (m) {
+      const p = canonPos(m[1]);
+      if (p) return p;
+    }
+  }
+  if (firstZh) {
+    if (/的$/.test(firstZh)) return "adj.";
+    if (/地$/.test(firstZh)) return "adv.";
+  }
+  return "";
+}
+
 /** 统一以单一干净的 ECDICT 释义为主源，合并 vt./vi. → v.，丢弃无词性孤儿行与特殊符号；ECDICT 无释义时再回退 AI/词书字段 */
-function buildCleanMeanings(translation: string | null | undefined, fallbackAi: AiMeanings | null): AiMeanings {
+function buildCleanMeanings(translation: string | null | undefined, fallbackAi: AiMeanings | null, definition?: string | null): AiMeanings {
   const fromDict = parseTranslation(translation);
   const rawList: Array<{ pos: string; defs: string[] }> = fromDict.length > 0
     ? fromDict
@@ -136,6 +151,14 @@ function buildCleanMeanings(translation: string | null | undefined, fallbackAi: 
     if (list.length) byPos.set(pos, list);
   }
   if (byPos.size > 1 && byPos.has("")) byPos.delete("");
+  if (byPos.size === 1 && byPos.has("")) {
+    const defs = byPos.get("")!;
+    const inferred = inferPosFromDef(definition, defs[0]);
+    if (inferred) {
+      byPos.delete("");
+      byPos.set(inferred, defs);
+    }
+  }
   return Array.from(byPos, ([pos, defs]) => ({ pos, senses: defs.map((zh) => ({ zh })) }));
 }
 
@@ -145,7 +168,7 @@ export function wordView(dict: DictPart & { spelling?: string }, ai: AiInput | n
   const dictPh = formatPhonetic(dict.phonetic);
   const phonetic = aiUs || aiUk ? { us: aiUs ?? aiUk!, uk: aiUk ?? aiUs! } : dictPh ? { us: dictPh, uk: dictPh } : null;
   const aiMeanings = parseAi(AiMeaningsSchema, a.meanings);
-  const cleanMeanings = buildCleanMeanings(dict.translation, aiMeanings);
+  const cleanMeanings = buildCleanMeanings(dict.translation, aiMeanings, dict.definition);
   const dictHasMeanings = parseTranslation(dict.translation).length > 0;
   const firstCleanCore = cleanMeanings[0]?.senses.slice(0, 3).map((s) => s.zh).join("；") || null;
   // 库里已有的资料里不少把本词列进了易混词 / 词族（填充时才开始滤），展示时再滤一遍

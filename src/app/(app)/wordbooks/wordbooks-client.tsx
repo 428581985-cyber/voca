@@ -40,6 +40,7 @@ type MyWord = {
   pos: string;
   def: string;
   status: string;
+  pie: number;
   source: WordSource;
 };
 
@@ -106,15 +107,26 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   };
 
   async function toggleStudy(bookId: string, name: string) {
+    // 0ms 乐观更新「正在学习」列表与按钮状态，消除点击等待感
+    const prevBooks = books;
+    const prevMyCurrent = myIsCurrent;
+    const targetBook = books?.find((b) => b.id === bookId);
+    const nextOn = targetBook ? !targetBook.isCurrent : !myIsCurrent;
+    setBooks((prev) => prev ? prev.map((b) => (b.id === bookId ? { ...b, isCurrent: nextOn } : b)) : prev);
+    if (bookId === myBookId) setMyIsCurrent(nextOn);
     try {
       const r = await api<{ added: boolean }>("/api/wordbooks/current", {
         method: "PUT",
         json: { wordbookId: bookId, action: "toggle" },
       });
+      setBooks((prev) => prev ? prev.map((b) => (b.id === bookId ? { ...b, isCurrent: r.added } : b)) : prev);
+      if (bookId === myBookId) setMyIsCurrent(r.added);
       toast(r.added ? `已加入学习「${name}」` : `已移出「${name}」`);
       loadBooks();
       loadMyWords();
     } catch (e) {
+      setBooks(prevBooks);
+      setMyIsCurrent(prevMyCurrent);
       toast((e as Error).message);
     }
   }
@@ -277,6 +289,11 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                         key={w.wordId}
                         onClick={() => router.push(`/word/${encodeURIComponent(w.spelling)}`)}
                       >
+                        <span
+                          className={`myword-pie st-${w.status}`}
+                          style={{ ["--p" as string]: w.pie }}
+                          aria-hidden
+                        />
                         <div className="myword-main">
                           <div className="myword-head">
                             <span className="myword-spelling">{w.display ?? w.spelling}</span>

@@ -7,6 +7,7 @@ import { GLOBAL_SCOPE, getCurrentWordbookId } from "@/lib/study";
 import { addWordsToMyWordsAndReset, getMyWordSources, type WordSource } from "@/lib/my-words";
 import { getSettings } from "@/lib/settings";
 import { wordCore } from "@/lib/word-view";
+import { deriveStatus, pieProgress } from "@/lib/status";
 
 /**
  * 统一的「我的生词」接口：
@@ -47,7 +48,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
           translation: true,
           progress: {
             where: { userId: user.id, scope: GLOBAL_SCOPE },
-            select: { status: true },
+            select: { status: true, interval: true },
             take: 1,
           },
         },
@@ -56,6 +57,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
   });
 
   const seen = new Set<string>();
+  const masteredWordIds: string[] = [];
   const words: Array<{
     wordId: string;
     spelling: string;
@@ -64,12 +66,19 @@ export const GET = withUser(async (_req, _ctx, user) => {
     pos: string;
     def: string;
     status: string;
+    pie: number;
     source: WordSource;
   }> = [];
 
   for (const r of rows) {
     if (seen.has(r.wordId)) continue;
     seen.add(r.wordId);
+    const prog = r.word.progress[0];
+    const st = prog?.status ?? "new";
+    if (st === "mastered") {
+      masteredWordIds.push(r.wordId);
+      continue;
+    }
     const core = wordCore({ translation: r.word.translation }, null);
     words.push({
       wordId: r.word.id,
@@ -78,9 +87,21 @@ export const GET = withUser(async (_req, _ctx, user) => {
       phonetic: r.word.phonetic ?? "",
       pos: core.pos,
       def: core.def ?? "",
-      status: r.word.progress[0]?.status ?? "new",
+      status: st,
+      pie: pieProgress(deriveStatus({ progressStatus: st }), prog?.interval ?? 0),
       source: sources[r.word.id] ?? "import",
     });
+  }
+
+  // 已掌握的词自动从「我的生词」移出归为熟词
+  if (masteredWordIds.length) {
+    await prisma.wordbookWord.deleteMany({
+      where: { wordbookId: { in: bookIds }, wordId: { in: masteredWordIds } },
+    });
+    for (const id of bookIds) {
+      const cnt = await prisma.wordbookWord.count({ where: { wordbookId: id } });
+      await prisma.wordbook.update({ where: { id }, data: { wordCount: cnt } });
+    }
   }
 
   return ok({ words, total: words.length, bookId: primaryBook?.id ?? null, isCurrent });

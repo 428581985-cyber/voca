@@ -316,6 +316,20 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
         const fields = { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: toDate(p.dueDate), lastReview: toDate(p.lastReview) };
         await tx.userWordProgress.upsert({ where: { userId_wordId_scope: { userId, wordId, scope } }, create: { userId, wordId, scope, ...fields }, update: fields });
         await tx.studyLog.create({ data: { userId, wordId, result, nextInterval: outcome.nextInterval, clientTs: clientTs ?? null, studyDate, source, scope } });
+        // 标为熟词或自动掌握后，自动从「我的生词」移出归为熟词
+        if (p.status === "mastered") {
+          const ownBooks = await tx.wordbook.findMany({ where: { ownerId: userId, type: { not: "builtin" } }, select: { id: true } });
+          if (ownBooks.length) {
+            const ids = ownBooks.map((b) => b.id);
+            const del = await tx.wordbookWord.deleteMany({ where: { wordbookId: { in: ids }, wordId } });
+            if (del.count > 0) {
+              for (const id of ids) {
+                const cnt = await tx.wordbookWord.count({ where: { wordbookId: id } });
+                await tx.wordbook.update({ where: { id }, data: { wordCount: cnt } });
+              }
+            }
+          }
+        }
       }
       return { progress: p, nextInterval: outcome.nextInterval, requeueToday: outcome.requeueToday, duplicate: false, skipped: null as string | null };
     });
@@ -577,6 +591,38 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
       // 首页 Learn 直接显示整个在学词库剩余未背的词数
       newCount = newRemaining;
       pickedIds = [];
+    } else if (activeBookIds.length > 1) {
+      // 多本在学词库（如「我的生词」+「四级词汇」）：按词库轮询平分推送，保证每本词库均匀出现
+      const perBookLists = await Promise.all(
+        activeBookIds.map(async (bid) => {
+          const rows = await prisma.wordbookWord.findMany({
+            where: { wordbookId: bid, word: { progress: { none: { userId, scope, status: { in: ["learning", "mastered", "removed"] } } } } },
+            ...(settings.newOrder === "book" ? { orderBy: { sortOrder: "asc" as const }, take: need + doneToday.size + 30 } : {}),
+            select: { wordId: true },
+          });
+          const ids = rows.map((r) => r.wordId).filter((id) => !doneToday.has(id));
+          return settings.newOrder === "random" ? shuffle(ids) : ids;
+        }),
+      );
+      const pickedSet = new Set<string>();
+      pickedIds = [];
+      let round = 0;
+      while (pickedIds.length < need) {
+        let addedInRound = false;
+        for (const list of perBookLists) {
+          if (round < list.length) {
+            const wid = list[round];
+            if (!pickedSet.has(wid)) {
+              pickedSet.add(wid);
+              pickedIds.push(wid);
+              if (pickedIds.length >= need) break;
+            }
+            addedInRound = true;
+          }
+        }
+        if (!addedInRound) break;
+        round++;
+      }
     } else if (settings.newOrder === "random") {
       pickedIds = shuffle(remainRows.map((i) => i.wordId).filter((id) => !doneToday.has(id))).slice(0, need);
     } else {

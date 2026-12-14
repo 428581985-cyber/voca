@@ -30,9 +30,8 @@ export default function WordScreen({ mode, spelling, initial, initialError = "" 
   }, [spelling, bookId]);
 
   const close = useCallback(() => {
-    if (mode === "overlay") setClosing(true);
-    else router.back();
-  }, [mode, router]);
+    router.back();
+  }, [router]);
 
   useEffect(() => {
     if (!closing) return;
