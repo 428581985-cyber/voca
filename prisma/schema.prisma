@@ -2,8 +2,8 @@
 // 所有表、字段均带中文注释；数据库层的注释见 prisma/migrations/*_table_comments
 generator client {
   provider      = "prisma-client-js"
-  // 只保留本机 + 腾讯云 EdgeOne 所需的 rhel-openssl-1.0.x，避免多引擎撑爆云函数包体上限
-  binaryTargets = ["native", "rhel-openssl-1.0.x"]
+  // 只保留本机 + 腾讯云 EdgeOne 运行时 rhel-openssl-1.1.x，避免多引擎撑爆云函数包体上限
+  binaryTargets = ["native", "rhel-openssl-1.1.x"]
 }
 
 datasource db {
