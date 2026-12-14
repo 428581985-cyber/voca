@@ -1,7 +1,7 @@
 /* 1:1 复刻《不背单词》Starry 星夜首页（手机竖屏沉浸 + 电脑宽屏留白优雅适配） */
 .bubei-home{
   position:relative;
-  height:calc(100dvh - 84px);
+  height:calc(100dvh - 84px - env(safe-area-inset-bottom));
   max-width:680px;
   margin:0 auto;
   padding:24px 24px 20px;
