@@ -1,23 +1,24 @@
-/**
- * 健康检查（审计 NO02）：给外部拨测用。
- * /login 是纯客户端页面，数据库挂了照样返回 200；这里真的碰一次数据库与音频目录，任一不通返回 503。
- */
-import { promises as fs } from "node:fs";
+import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { audioDir } from "@/lib/tts";
 
-export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const withTimeout = <T>(p: Promise<T>, ms: number, what: string) =>
-  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`${what} 超时`)), ms))]);
-
+/** 轻量健康检查（不返回任何密钥值，仅排查云端数据库与运行环境） */
 export async function GET() {
-  const checks: Record<string, string> = {};
-  let ok = true;
-  try { await withTimeout(prisma.$queryRaw`SELECT 1`, 3000, "数据库"); checks.db = "ok"; }
-  catch (e) { ok = false; checks.db = (e as Error).message.slice(0, 120); }
-  try { await withTimeout(fs.access(audioDir()), 2000, "音频目录"); checks.audio = "ok"; }
-  catch (e) { ok = false; checks.audio = (e as Error).message.slice(0, 120); }
-  return Response.json({ ok, checks }, { status: ok ? 200 : 503, headers: { "Cache-Control": "no-store" } });
+  const envCheck = {
+    hasDatabaseUrl: Boolean(process.env.DATABASE_URL),
+    hasSessionSecret: Boolean(process.env.SESSION_SECRET),
+    hasOwnerCode: Boolean(process.env.OWNER_LOGIN_CODE),
+    hasResendKey: Boolean(process.env.RESEND_API_KEY),
+    nodeEnv: process.env.NODE_ENV ?? "",
+  };
+  try {
+    const count = await prisma.user.count();
+    return NextResponse.json({ ok: true, db: "connected", users: count, env: envCheck });
+  } catch (e) {
+    return NextResponse.json(
+      { ok: false, db: "error", message: (e as Error).message, env: envCheck },
+      { status: 500 },
+    );
+  }
 }

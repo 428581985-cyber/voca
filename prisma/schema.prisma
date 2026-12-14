@@ -2,8 +2,8 @@
 // 所有表、字段均带中文注释；数据库层的注释见 prisma/migrations/*_table_comments
 generator client {
   provider      = "prisma-client-js"
-  // 本机 macOS 构建、Linux 服务器运行：把服务器的查询引擎一起生成
-  binaryTargets = ["native", "debian-openssl-3.0.x"]
+  // 兼容本机与各类 Linux Serverless（Debian / RHEL / TencentOS / Alpine）
+  binaryTargets = ["native", "debian-openssl-3.0.x", "rhel-openssl-3.0.x", "linux-musl-openssl-3.0.x"]
 }
 
 datasource db {
