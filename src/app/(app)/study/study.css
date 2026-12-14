@@ -35,7 +35,7 @@ body{overscroll-behavior:none}
 
 .front{
   max-width:640px;margin:0 auto;padding:0 16px calc(130px + env(safe-area-inset-bottom));
-  min-height:calc(100dvh - 52px);
+  height:calc(100dvh - 52px);min-height:0;overflow:hidden;
   display:flex;flex-direction:column;cursor:pointer;user-select:none;
   -webkit-tap-highlight-color:transparent;
 }
@@ -252,11 +252,11 @@ body{overscroll-behavior:none}
 /* 答案详情页：上方例句卡高度自适应，下方拓展卡填满到底部打分栏上方且底边锁死 */
 .bubei-answer-wrap{
   max-width:640px;margin:0 auto;
-  min-height:calc(100dvh - 52px);
+  height:calc(100dvh - 52px);min-height:0;overflow:hidden;
   padding:0 16px calc(var(--ratebar-h, calc(116px + env(safe-area-inset-bottom))) + 14px);
   display:flex;flex-direction:column;
 }
-.bubei-answer{flex:1;display:flex;flex-direction:column}
+.bubei-answer{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 .bubei-defs{margin:2px 0 10px;padding:0 16px;display:flex;flex-direction:column;gap:4px}
 .bubei-def-line{display:flex;align-items:baseline;gap:6px;font-size:16px;line-height:1.45}
 .bubei-pos{flex:none;color:var(--muted);font-size:15px;font-weight:500}
@@ -316,7 +316,8 @@ body{overscroll-behavior:none}
 
 .bubei-sub-card{
   flex:1;
-  min-height:240px;
+  min-height:0;
+  overflow:hidden;
   display:flex;
   flex-direction:column;
   justify-content:space-between;
