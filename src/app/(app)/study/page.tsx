@@ -173,42 +173,84 @@ function Study() {
 
   useEffect(() => {
     if (!replayed) return;
+    let cancelled = false;
     const sk = sessionKeyOf(mode, extra);
-    // 优先恢复今天中途退出未背完的本组断点进度（用 localStorage，新开标签页或重开浏览器也不丢进度）
-    try {
-      const rawSnap = localStorage.getItem(sk);
-      if (rawSnap) {
-        const snap = JSON.parse(rawSnap) as {
-          date: string;
-          bookId: string | null;
-          pool: Item[];
-          curId: string | null;
-          step: number;
-          done: number;
-          total: number;
-          summary?: typeof summaryRef.current;
-          counts?: typeof counts.current;
-        };
-        const hasRemaining = Array.isArray(snap.pool) && snap.pool.some((x) => !x.graduated && !x.mastered);
-        if (snap.date === localToday() && hasRemaining && snap.done < snap.total && snap.curId) {
-          bookRef.current = snap.bookId;
-          setPool(snap.pool);
-          setCurId(snap.curId);
-          setStep(snap.step);
-          setDone(snap.done);
-          setTotal(snap.total);
-          if (Array.isArray(snap.summary)) summaryRef.current = snap.summary;
-          if (snap.counts) counts.current = snap.counts;
-          setStatus("ready");
-          return;
-        }
-      }
-    } catch { /* ignore */ }
 
-    const url = extra
-      ? `/api/study/extra?date=${localToday()}`
-      : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
-    takeStudyQueue<TodayResp>(url).then((r) => {
+    type StudySnap = {
+      date: string;
+      bookId: string | null;
+      pool: Item[];
+      curId: string | null;
+      step: number;
+      done: number;
+      total: number;
+      updatedAt?: number;
+      summary?: typeof summaryRef.current;
+      counts?: typeof counts.current;
+    };
+    type SyncResp = {
+      sessions?: Record<string, StudySnap>;
+      clearedAt?: Record<string, number>;
+      carry?: { items?: Item[]; updatedAt?: number } | null;
+    };
+
+    const readLocalSnap = (): StudySnap | null => {
+      try {
+        const raw = localStorage.getItem(sk);
+        return raw ? (JSON.parse(raw) as StudySnap) : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const isUsableSnap = (snap: StudySnap | null | undefined): snap is StudySnap => {
+      if (!snap || snap.date !== localToday() || !snap.curId || snap.done >= snap.total) return false;
+      return Array.isArray(snap.pool) && snap.pool.some((x) => !x.graduated && !x.mastered);
+    };
+
+    const applySnap = (snap: StudySnap) => {
+      bookRef.current = snap.bookId;
+      setPool(snap.pool);
+      setCurId(snap.curId);
+      setStep(snap.step);
+      setDone(snap.done);
+      setTotal(snap.total);
+      if (Array.isArray(snap.summary)) summaryRef.current = snap.summary;
+      if (snap.counts) counts.current = snap.counts;
+      setStatus("ready");
+    };
+
+    (async () => {
+      const localSnap = readLocalSnap();
+      const cloudSync = await api<SyncResp>("/api/study/session").catch(() => null);
+      if (cancelled) return;
+
+      const cloudSnap = cloudSync?.sessions?.[sk] ?? null;
+      const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
+      const localAt = Number(localSnap?.updatedAt ?? 0);
+      const cloudAt = Number(cloudSnap?.updatedAt ?? 0);
+
+      // 1. 若云端快照更新且有效（例如刚才在电脑背到 9/10，现在换手机打开），直接无缝接着背
+      if (isUsableSnap(cloudSnap) && cloudAt >= localAt && cloudAt >= cloudClearedAt) {
+        try { localStorage.setItem(sk, JSON.stringify(cloudSnap)); } catch { /* ignore */ }
+        applySnap(cloudSnap);
+        return;
+      }
+      // 2. 若本地快照有效且没有被另一台设备的新完成记录覆盖
+      if (isUsableSnap(localSnap) && localAt >= cloudClearedAt) {
+        applySnap(localSnap);
+        return;
+      }
+      if (cloudClearedAt > localAt) {
+        try { localStorage.removeItem(sk); } catch { /* ignore */ }
+      }
+
+      // 3. 开启新一轮：同步结转词（比较本地与云端 carry，取较新的）
+      const url = extra
+        ? `/api/study/extra?date=${localToday()}`
+        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
+      const r = await takeStudyQueue<TodayResp>(url);
+      if (cancelled) return;
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;
       if (!r.items.length) { setStatus("empty"); return; }
@@ -216,19 +258,27 @@ function Study() {
       let carryItems: Item[] = [];
       let carryMap: Record<string, { stage: number; lapsed?: boolean }> = {};
       if (mode !== "review") {
+        let localCarryItems: Item[] = [];
+        let localCarryAt = 0;
         try {
           const rawCarry = localStorage.getItem(CARRY_KEY);
           if (rawCarry) {
-            const parsed = JSON.parse(rawCarry) as { items?: Item[]; stages?: Record<string, { stage: number; lapsed?: boolean }> } | Record<string, { stage: number; lapsed?: boolean }>;
+            const parsed = JSON.parse(rawCarry) as { items?: Item[]; updatedAt?: number; stages?: Record<string, { stage: number; lapsed?: boolean }> } | Record<string, { stage: number; lapsed?: boolean }>;
             if (parsed && Array.isArray((parsed as { items?: Item[] }).items)) {
-              carryItems = ((parsed as { items: Item[] }).items)
-                .filter((x) => x && x.wordId && x.spelling && !x.graduated && !x.mastered)
-                .map((x) => ({ ...x, stage: Math.min(3, x.stage || 0), active: true, dueAt: 0, graduated: false, mastered: false }));
+              localCarryAt = Number((parsed as { updatedAt?: number }).updatedAt ?? 0);
+              localCarryItems = ((parsed as { items: Item[] }).items);
             } else if (parsed && typeof parsed === "object") {
               carryMap = parsed as Record<string, { stage: number; lapsed?: boolean }>;
             }
           }
         } catch { /* ignore */ }
+
+        const cloudCarryAt = Number(cloudSync?.carry?.updatedAt ?? 0);
+        const cloudCarryItems = Array.isArray(cloudSync?.carry?.items) ? cloudSync!.carry!.items! : [];
+        const pickedCarry = cloudCarryAt >= localCarryAt && cloudCarryItems.length > 0 ? cloudCarryItems : localCarryItems;
+        carryItems = pickedCarry
+          .filter((x) => x && x.wordId && x.spelling && !x.graduated && !x.mastered)
+          .map((x) => ({ ...x, stage: Math.min(3, x.stage || 0), active: true, dueAt: 0, graduated: false, mastered: false }));
       }
       const seenIds = new Set(carryItems.map((x) => x.wordId));
       const fetched: Item[] = r.items
@@ -256,7 +306,9 @@ function Study() {
       setStatus("ready");
       counts.current.newN = 0;
       counts.current.reviewN = 0;
-    }).catch((e) => { setStatus("error"); toast((e as Error).message); });
+    })().catch((e) => { if (!cancelled) { setStatus("error"); toast((e as Error).message); } });
+
+    return () => { cancelled = true; };
   }, [extra, mode, toast, replayed]);
 
   // 流式后台补词：学习模式下若未见缓冲词降到 ≤ 5 个，静默拉取下一批新词线性追加，避免背到末尾只剩一两个词打转或标熟导致总数缩水
@@ -293,22 +345,35 @@ function Study() {
     });
   }, [status, mode, extra, pool, done, total]);
 
-  // 实时保存本组断点进度：中途离开页面、新开标签页或刷新后再回来均可无缝接着背
+  // 实时保存本组断点进度：同步写 localStorage（0ms）+ 后台静默同步云端（电脑与手机无缝续背）
   useEffect(() => {
     if (status !== "ready" || !pool.length || !curId || done >= total) return;
+    const sk = sessionKeyOf(mode, extra);
+    const snapshot = {
+      date: localToday(),
+      bookId: bookRef.current,
+      pool,
+      curId,
+      step,
+      done,
+      total,
+      updatedAt: Date.now(),
+      summary: summaryRef.current,
+      counts: counts.current,
+    };
     try {
-      localStorage.setItem(sessionKeyOf(mode, extra), JSON.stringify({
-        date: localToday(),
-        bookId: bookRef.current,
-        pool,
-        curId,
-        step,
-        done,
-        total,
-        summary: summaryRef.current,
-        counts: counts.current,
-      }));
+      localStorage.setItem(sk, JSON.stringify(snapshot));
     } catch { /* ignore */ }
+    const payload = JSON.stringify({ key: sk, snapshot });
+    const timer = window.setTimeout(() => {
+      fetch("/api/study/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+      }).catch(() => {});
+    }, 350);
+    return () => window.clearTimeout(timer);
   }, [status, pool, curId, step, done, total, mode, extra]);
 
   useEffect(() => onWordChanged((s) => { cache.current.delete(s); }), []);
@@ -448,11 +513,24 @@ function Study() {
       setDone(nextDone);
       setTotal(nextGoal);
       try {
+        const now = Date.now();
+        const sk = sessionKeyOf(mode, extra);
         const carryItems = mode === "review"
           ? []
           : nextPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
-        localStorage.removeItem(sessionKeyOf(mode, extra));
-        localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems }));
+        localStorage.removeItem(sk);
+        localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems, updatedAt: now }));
+        fetch("/api/study/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            key: sk,
+            clear: true,
+            clearedAt: now,
+            carry: mode === "review" ? undefined : { items: carryItems, updatedAt: now },
+          }),
+          keepalive: true,
+        }).catch(() => {});
         const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
         sessionStorage.setItem("voca_last_summary", JSON.stringify({
           items: sortedItems,

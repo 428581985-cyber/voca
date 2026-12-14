@@ -237,10 +237,13 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
     return zh;
   };
   // 严格区分「词根」和「助记」：只有真实词源才叫词根，纯记忆法单独叫「助记」
-  const hasEtym = !!(v.etymology && (v.etymology.parts.length > 0 || v.etymology.origin));
+  const hasEtym = !!(v.etymology && ((v.etymology.items?.length ?? 0) > 0 || v.etymology.parts.length > 0 || v.etymology.origin));
   const rootInfo = hasEtym
     ? {
-        parts: v.etymology!.parts.map((pt, i) => ({ tag: i === 0 ? "前缀/词根" : "词根", text: `${pt.part} = ${formatZh(pt.meaning)}` })),
+        items: (v.etymology!.items ?? []).map((it) => ({ tag: it.tag, text: formatZh(it.text) })),
+        formula: v.etymology!.formula ? formatZh(v.etymology!.formula) : "",
+        result: v.etymology!.result ? formatZh(v.etymology!.result) : "",
+        parts: v.etymology!.parts.map((pt) => ({ part: pt.part, meaning: formatZh(pt.meaning) })),
         origin: v.etymology!.origin ? formatZh(v.etymology!.origin) : "",
       }
     : null;
@@ -554,13 +557,44 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                         ))}
                         {t.key === "root" && rootInfo && (
                           <div className="bubei-root-box">
-                            {rootInfo.parts.map((pt, i) => (
-                              <div className="bubei-root-line" key={i}>
-                                <span className="bubei-root-badge">{pt.tag}</span>
-                                <span>{pt.text}</span>
+                            {rootInfo.items.length > 0 ? (
+                              <div className="bubei-etym-card">
+                                {rootInfo.items.map((it, i) => (
+                                  <div className="bubei-etym-row" key={i}>
+                                    <span className="bubei-etym-tag">{it.tag}</span>
+                                    <span className="bubei-etym-text">{it.text}</span>
+                                  </div>
+                                ))}
+                                {rootInfo.formula && (
+                                  <div className="bubei-etym-formula">{rootInfo.formula}</div>
+                                )}
+                                {rootInfo.result && (
+                                  <div className="bubei-etym-result">
+                                    <span className="bubei-etym-arrow" aria-hidden>⇨</span>
+                                    <span>{rootInfo.result}</span>
+                                  </div>
+                                )}
                               </div>
-                            ))}
-                            {rootInfo.origin && <p className="bubei-root-origin">{rootInfo.origin}</p>}
+                            ) : (
+                              <>
+                                {rootInfo.parts.length > 0 && (
+                                  <div className="bubei-root-formula">
+                                    {rootInfo.parts.map((pt, i) => (
+                                      <span className="bubei-formula-item" key={i}>
+                                        {i > 0 && <span className="bubei-formula-plus">+</span>}
+                                        <span className="bubei-formula-chip">
+                                          <b>{pt.part}</b>
+                                          <small>{pt.meaning}</small>
+                                        </span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {rootInfo.origin && rootInfo.parts.length === 0 && (
+                                  <p className="bubei-root-origin">{rootInfo.origin}</p>
+                                )}
+                              </>
+                            )}
                           </div>
                         )}
                         {t.key === "mnemonic" && mnemonicText && (
@@ -737,14 +771,45 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
           )}
 
           {curDictTab === "root" && (
-            <div className="bubei-dict-root">
-              {rootInfo?.parts.map((pt, i) => (
-                <div className="bubei-root-line" key={i}>
-                  <span className="bubei-root-badge">{pt.tag}</span>
-                  <span>{pt.text}</span>
+            <div className="bubei-dict-root bubei-root-box">
+              {rootInfo && rootInfo.items.length > 0 ? (
+                <div className="bubei-etym-card">
+                  {rootInfo.items.map((it, i) => (
+                    <div className="bubei-etym-row" key={i}>
+                      <span className="bubei-etym-tag">{it.tag}</span>
+                      <span className="bubei-etym-text">{it.text}</span>
+                    </div>
+                  ))}
+                  {rootInfo.formula && (
+                    <div className="bubei-etym-formula">{rootInfo.formula}</div>
+                  )}
+                  {rootInfo.result && (
+                    <div className="bubei-etym-result">
+                      <span className="bubei-etym-arrow" aria-hidden>⇨</span>
+                      <span>{rootInfo.result}</span>
+                    </div>
+                  )}
                 </div>
-              ))}
-              {(rootInfo?.origin || mnemonicText) && <p className="bubei-dict-root-text">{rootInfo?.origin || mnemonicText}</p>}
+              ) : (
+                <>
+                  {rootInfo && rootInfo.parts.length > 0 && (
+                    <div className="bubei-root-formula">
+                      {rootInfo.parts.map((pt, i) => (
+                        <span className="bubei-formula-item" key={i}>
+                          {i > 0 && <span className="bubei-formula-plus">+</span>}
+                          <span className="bubei-formula-chip">
+                            <b>{pt.part}</b>
+                            <small>{pt.meaning}</small>
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {(!rootInfo || rootInfo.parts.length === 0) && (rootInfo?.origin || mnemonicText) && (
+                    <p className="bubei-dict-root-text">{rootInfo?.origin || mnemonicText}</p>
+                  )}
+                </>
+              )}
             </div>
           )}
 

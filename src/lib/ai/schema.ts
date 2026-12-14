@@ -29,6 +29,12 @@ export const AiCognatesSchema = z.array(familyItem).max(6);
 export const AiEtymologySchema = z.object({
   origin: z.string().max(300).nullable().optional(),
   parts: z.array(z.object({ part: z.string().min(1).max(30), meaning: z.string().min(1).max(60) })).max(4).optional().default([]),
+  items: z.array(z.object({
+    tag: z.enum(["前缀", "词根", "后缀", "词源", "演变"]),
+    text: z.string().min(1).max(60),
+  })).max(5).optional().default([]),
+  formula: z.string().max(100).nullable().optional(),
+  result: z.string().max(60).nullable().optional(),
 });
 
 export type AiMeanings = z.infer<typeof AiMeaningsSchema>;

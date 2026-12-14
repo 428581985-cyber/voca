@@ -166,6 +166,13 @@ export async function fetchYoudaoRich(spelling: string): Promise<RichWordPayload
     const en = stripHtml(String(enRaw || ""));
     const zh = stripHtml(String(zhRaw || ""));
     if (en.length < 10 || en.length > 210 || zh.length < 3) return;
+    // 若当前词是普通小写词，跳过句中首字母大写的人名/地名乌龙例句（如 "Ann Grand is a visual thinker."）
+    if (/^[a-z]+$/.test(key)) {
+      const capWord = key[0].toUpperCase() + key.slice(1);
+      const hasMidCap = new RegExp(`(?<=\\s)${capWord}\\b`).test(en);
+      const hasLower = new RegExp(`\\b${key}(?:s|es|ed|ing|er|est|ly)?\\b`).test(en);
+      if (hasMidCap && !hasLower) return;
+    }
     const k = en.toLowerCase();
     if (exSeen.has(k)) return;
     exSeen.add(k);
