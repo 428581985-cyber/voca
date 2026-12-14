@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getOrCreateWord } from "@/lib/dict-db";
 import { isValidWord, normalizeWord } from "@/lib/words";
 import { GLOBAL_SCOPE, getCurrentWordbookId } from "@/lib/study";
-import { addWordsToMyWordsAndReset } from "@/lib/my-words";
+import { addWordsToMyWordsAndReset, getMyWordSources, type WordSource } from "@/lib/my-words";
 import { getSettings } from "@/lib/settings";
 import { wordCore } from "@/lib/word-view";
 
@@ -14,7 +14,7 @@ import { wordCore } from "@/lib/word-view";
  * 按最新加入倒序展示。
  */
 export const GET = withUser(async (_req, _ctx, user) => {
-  const [books, settings, currentId] = await Promise.all([
+  const [books, settings, currentId, sources] = await Promise.all([
     prisma.wordbook.findMany({
       where: { ownerId: user.id, type: { not: "builtin" } },
       orderBy: { createdAt: "asc" },
@@ -22,6 +22,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
     }),
     getSettings(user.id),
     getCurrentWordbookId(user.id),
+    getMyWordSources(user.id),
   ]);
   const primaryBook = books[0] ?? null;
   const activeSet = new Set(settings.activeBookIds?.length ? settings.activeBookIds : currentId ? [currentId] : []);
@@ -63,6 +64,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
     pos: string;
     def: string;
     status: string;
+    source: WordSource;
   }> = [];
 
   for (const r of rows) {
@@ -77,29 +79,32 @@ export const GET = withUser(async (_req, _ctx, user) => {
       pos: core.pos,
       def: core.def ?? "",
       status: r.word.progress[0]?.status ?? "new",
+      source: sources[r.word.id] ?? "import",
     });
   }
 
   return ok({ words, total: words.length, bookId: primaryBook?.id ?? null, isCurrent });
 });
 
-/** 一键加入「我的生词」并重置为新词重背（网页标星 / 快速加词 / 浏览器划词共用） */
+/** 一键加入「我的生词」并重置为新词重背（网页标星 / 快速加词 / 浏览器划词 / 手机划词共用） */
 export const POST = withUser(async (req, _ctx, user) => {
+  const sourceSchema = z.enum(["web", "ext", "mobile", "import"]).optional();
   const body = z.union([
-    z.object({ spelling: z.string().min(1).max(80) }),
-    z.object({ wordIds: z.array(z.string().min(1)).min(1).max(500) }),
+    z.object({ spelling: z.string().min(1).max(80), source: sourceSchema }),
+    z.object({ wordIds: z.array(z.string().min(1)).min(1).max(500), source: sourceSchema }),
   ]).parse(await readJson(req));
+  const source: WordSource = body.source ?? "web";
 
   if ("spelling" in body) {
     const spelling = normalizeWord(body.spelling);
     if (!isValidWord(spelling)) throw new ApiError(400, "不是合法的英文单词或短语");
     const word = await getOrCreateWord(spelling);
-    const r = await addWordsToMyWordsAndReset(user.id, [word.id]);
-    return ok({ added: r.addedCount > 0, reset: r.resetCount > 0, count: r.addedCount, wordId: word.id, spelling: word.spelling, bookId: r.bookId });
+    const r = await addWordsToMyWordsAndReset(user.id, [word.id], source);
+    return ok({ added: r.addedCount > 0, reset: r.resetCount > 0, count: r.addedCount, wordId: word.id, spelling: word.spelling, bookId: r.bookId, source });
   }
 
-  const r = await addWordsToMyWordsAndReset(user.id, body.wordIds);
-  return ok({ added: r.addedCount > 0, reset: r.resetCount > 0, count: r.addedCount, existed: r.existedCount, bookId: r.bookId });
+  const r = await addWordsToMyWordsAndReset(user.id, body.wordIds, source);
+  return ok({ added: r.addedCount > 0, reset: r.resetCount > 0, count: r.addedCount, existed: r.existedCount, bookId: r.bookId, source });
 });
 
 /** 从「我的生词」移出单个单词 */

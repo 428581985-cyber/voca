@@ -24,6 +24,14 @@ type Book = {
   ownProgress: boolean;
 };
 
+type WordSource = "web" | "ext" | "mobile" | "import";
+const SOURCE_LABEL: Record<WordSource, string> = {
+  ext: "插件",
+  mobile: "手机",
+  web: "网页",
+  import: "导入",
+};
+
 type MyWord = {
   wordId: string;
   spelling: string;
@@ -32,6 +40,7 @@ type MyWord = {
   pos: string;
   def: string;
   status: string;
+  source: WordSource;
 };
 
 const tabKey = (userId: string) => `aiword.wordbooks.tab.${userId}`;
@@ -46,6 +55,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const [myBookId, setMyBookId] = useState<string | null>(null);
   const [myIsCurrent, setMyIsCurrent] = useState(false);
   const [quickInput, setQuickInput] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | WordSource>("all");
   const [adding, setAdding] = useState(false);
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
@@ -144,9 +154,12 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const filteredMyWords = useMemo(() => {
     if (!myWords) return [];
     const q = quickInput.trim().toLowerCase();
-    if (!q) return myWords;
-    return myWords.filter((w) => w.spelling.toLowerCase().includes(q) || w.def.includes(q));
-  }, [myWords, quickInput]);
+    return myWords.filter((w) => {
+      if (sourceFilter !== "all" && w.source !== sourceFilter) return false;
+      if (!q) return true;
+      return w.spelling.toLowerCase().includes(q) || w.def.includes(q);
+    });
+  }, [myWords, quickInput, sourceFilter]);
 
   const vk = voiceKeyOf(settings.accent, settings.voice);
 
@@ -241,6 +254,19 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                   )}
                 </div>
 
+                <div className="mywords-filters">
+                  {(["all", "ext", "web", "mobile", "import"] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={"myword-filter" + (sourceFilter === k ? " on" : "")}
+                      onClick={() => setSourceFilter(k)}
+                    >
+                      {k === "all" ? "全部" : SOURCE_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
+
                 {myWords === null ? (
                   <p className="muted">加载中…</p>
                 ) : filteredMyWords.length ? (
@@ -275,6 +301,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                           )}
                         </div>
                         <div className="myword-ops" onClick={(e) => e.stopPropagation()}>
+                          <span className="myword-src">{SOURCE_LABEL[w.source] ?? "导入"}</span>
                           {w.status === "mastered" && <span className="myword-st mastered">已掌握</span>}
                           {w.status === "learning" && <span className="myword-st">学习中</span>}
                           <button

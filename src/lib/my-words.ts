@@ -4,6 +4,8 @@ import { prisma } from "./db";
 import { appendToWordbook, GLOBAL_SCOPE } from "./study";
 import { saveSettings } from "./settings";
 
+export type WordSource = "web" | "ext" | "mobile" | "import";
+
 export const EXT_CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -28,11 +30,11 @@ export async function getOrCreateInboxBook(userId: string) {
 }
 
 /**
- * 收入「我的生词」并强制重置为新词重背：
+ * 收入「我的生词」并强制重置为新词重背，同时记录加词来源（web / ext / mobile / import）：
  * 无论这些词此前是已掌握（mastered）、复习中（learning）还是已移出（removed），
  * 只要被用户查词收入生词本，一律重置为 status="new"，重新走完整 4 轮学习。
  */
-export async function addWordsToMyWordsAndReset(userId: string, wordIds: string[]) {
+export async function addWordsToMyWordsAndReset(userId: string, wordIds: string[], source: WordSource = "web") {
   const book = await getOrCreateInboxBook(userId);
   const r = await appendToWordbook(book.id, wordIds);
 
@@ -52,12 +54,35 @@ export async function addWordsToMyWordsAndReset(userId: string, wordIds: string[
     },
   });
 
+  if (wordIds.length) {
+    const patch: Record<string, WordSource> = {};
+    for (const id of wordIds) patch[id] = source;
+    await prisma.$executeRaw`
+      UPDATE user_profile
+      SET settings = jsonb_set(
+        COALESCE(settings, '{}'::jsonb),
+        '{myWordSources}',
+        COALESCE(settings->'myWordSources', '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb,
+        true
+      )
+      WHERE id = ${userId}
+    `;
+  }
+
   return {
     bookId: book.id,
     addedCount: r.added.length,
     existedCount: r.existed.length,
     resetCount: resetRes.count,
   };
+}
+
+export async function getMyWordSources(userId: string): Promise<Record<string, WordSource>> {
+  const row = await prisma.user.findUnique({ where: { id: userId }, select: { settings: true } });
+  const raw = (row?.settings ?? {}) as Record<string, unknown>;
+  const map = raw.myWordSources;
+  if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+  return map as Record<string, WordSource>;
 }
 
 export async function ensureExtToken(userId: string, forceNew = false): Promise<string> {
