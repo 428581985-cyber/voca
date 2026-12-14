@@ -264,6 +264,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
   }, [studyMode, exFromTop, detail.spelling]);
 
   const [subTab, setSubTab] = useState<"phrases" | "derived" | "root" | "mnemonic" | "synonyms">("phrases");
+  const subSwipeRef = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => { setSubTab("phrases"); }, [detail.spelling]);
   // 优先取短小规整的固定词组（phrases），清洗 # 脏字符并过滤过长句子碎片与重复项
   const rawPhrases = [...v.phrases, ...v.collocations]
@@ -504,7 +505,26 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
             )}
           </div>
 
-          <div className="bubei-card bubei-sub-card">
+          <div
+            className="bubei-card bubei-sub-card"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (t) subSwipeRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              const st = subSwipeRef.current;
+              subSwipeRef.current = null;
+              if (!st || subTabs.length <= 1) return;
+              const t = e.changedTouches[0];
+              if (!t) return;
+              const dx = t.clientX - st.x;
+              const dy = t.clientY - st.y;
+              if (Math.abs(dx) < 38 || Math.abs(dx) < Math.abs(dy) * 1.15) return;
+              const curIdx = Math.max(0, subTabs.findIndex((x) => x.key === activeSub));
+              const nextIdx = dx < 0 ? Math.min(subTabs.length - 1, curIdx + 1) : Math.max(0, curIdx - 1);
+              if (nextIdx !== curIdx) setSubTab(subTabs[nextIdx].key);
+            }}
+          >
             {subTabs.length === 0 ? (
               <div className="bubei-empty-sub">暂无相关拓展内容</div>
             ) : (
