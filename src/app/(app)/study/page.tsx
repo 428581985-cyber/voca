@@ -9,6 +9,7 @@ import CollectModal, { type CollectTarget } from "@/components/CollectModal";
 import { IconSpeaker, IconTap } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { api, localToday } from "@/lib/client/api";
+import { takeStudyQueue } from "@/lib/client/prefetch";
 import { flushPendingRates, isRetriableRateError, stashPendingRate } from "@/lib/client/pending-rates";
 import { useMe } from "@/lib/client/useMe";
 import { onWordChanged } from "@/lib/client/word-events";
@@ -168,9 +169,9 @@ function Study() {
   useEffect(() => {
     if (!replayed) return;
     const sk = sessionKeyOf(mode, extra);
-    // 优先恢复今天中途退出未背完的本组断点进度（保留 done/total、已亮绿点和当前词）
+    // 优先恢复今天中途退出未背完的本组断点进度（用 localStorage，新开标签页或重开浏览器也不丢进度）
     try {
-      const rawSnap = sessionStorage.getItem(sk);
+      const rawSnap = localStorage.getItem(sk);
       if (rawSnap) {
         const snap = JSON.parse(rawSnap) as {
           date: string;
@@ -202,7 +203,7 @@ function Study() {
     const url = extra
       ? `/api/study/extra?date=${localToday()}`
       : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
-    api<TodayResp>(url).then((r) => {
+    takeStudyQueue<TodayResp>(url).then((r) => {
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;
       if (!r.items.length) { setStatus("empty"); return; }
@@ -211,7 +212,7 @@ function Study() {
       let carryMap: Record<string, { stage: number; lapsed?: boolean }> = {};
       if (mode !== "review") {
         try {
-          const rawCarry = sessionStorage.getItem(CARRY_KEY);
+          const rawCarry = localStorage.getItem(CARRY_KEY);
           if (rawCarry) {
             const parsed = JSON.parse(rawCarry) as { items?: Item[]; stages?: Record<string, { stage: number; lapsed?: boolean }> } | Record<string, { stage: number; lapsed?: boolean }>;
             if (parsed && Array.isArray((parsed as { items?: Item[] }).items)) {
@@ -287,11 +288,11 @@ function Study() {
     });
   }, [status, mode, extra, pool, done, total]);
 
-  // 实时保存本组断点进度：中途离开页面或刷新后再回来可无缝接着背
+  // 实时保存本组断点进度：中途离开页面、新开标签页或刷新后再回来均可无缝接着背
   useEffect(() => {
     if (status !== "ready" || !pool.length || !curId || done >= total) return;
     try {
-      sessionStorage.setItem(sessionKeyOf(mode, extra), JSON.stringify({
+      localStorage.setItem(sessionKeyOf(mode, extra), JSON.stringify({
         date: localToday(),
         bookId: bookRef.current,
         pool,
@@ -430,8 +431,8 @@ function Study() {
         const carryItems = mode === "review"
           ? []
           : nextPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
-        sessionStorage.removeItem(sessionKeyOf(mode, extra));
-        sessionStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems }));
+        localStorage.removeItem(sessionKeyOf(mode, extra));
+        localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems }));
         sessionStorage.setItem("voca_last_summary", JSON.stringify({
           items: summaryRef.current,
           totalDone: nextDone,

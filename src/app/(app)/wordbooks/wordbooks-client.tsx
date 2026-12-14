@@ -7,8 +7,9 @@ import SwipeTabs from "@/components/SwipeTabs";
 import { IconChevron, IconSpeaker } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { api } from "@/lib/client/api";
+import { getCachedMyWords, setCachedMyWords } from "@/lib/client/prefetch";
 import { useMe } from "@/lib/client/useMe";
-import { speakWord, voiceKeyOf } from "@/lib/client/speech";
+import { prefetchWord, speakWord, voiceKeyOf } from "@/lib/client/speech";
 import "./wordbooks.css";
 
 type Book = {
@@ -51,10 +52,11 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const router = useRouter();
   const { toast } = useToast();
   const { me, settings } = useMe();
+  const cachedMy = getCachedMyWords<{ words: MyWord[]; bookId: string | null; isCurrent: boolean }>();
   const [books, setBooks] = useState<Book[] | null>(initial);
-  const [myWords, setMyWords] = useState<MyWord[] | null>(null);
-  const [myBookId, setMyBookId] = useState<string | null>(null);
-  const [myIsCurrent, setMyIsCurrent] = useState(false);
+  const [myWords, setMyWords] = useState<MyWord[] | null>(cachedMy?.words ?? null);
+  const [myBookId, setMyBookId] = useState<string | null>(cachedMy?.bookId ?? null);
+  const [myIsCurrent, setMyIsCurrent] = useState(cachedMy?.isCurrent ?? false);
   const [quickInput, setQuickInput] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | WordSource>("all");
   const [adding, setAdding] = useState(false);
@@ -73,6 +75,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
     () =>
       api<{ words: MyWord[]; bookId: string | null; isCurrent: boolean }>("/api/my-words")
         .then((r) => {
+          setCachedMyWords(r);
           setMyWords(r.words);
           setMyBookId(r.bookId);
           setMyIsCurrent(r.isCurrent);
@@ -287,6 +290,10 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                       <div
                         className="myword-row"
                         key={w.wordId}
+                        onMouseEnter={() => {
+                          router.prefetch(`/word/${encodeURIComponent(w.spelling)}`);
+                          prefetchWord(w.spelling, settings.accent);
+                        }}
                         onClick={() => router.push(`/word/${encodeURIComponent(w.spelling)}`)}
                       >
                         <span

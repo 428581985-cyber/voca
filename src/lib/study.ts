@@ -544,44 +544,49 @@ const QUEUE_EXAMPLES = 4;
  * 配额算法，数字与真正进队列的条数一致。
  */
 export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; groupSize?: number } = {}) {
-  const settings = await getSettings(userId);
-  const bookId = await getCurrentWordbookId(userId);
+  const [settings, bookId] = await Promise.all([getSettings(userId), getCurrentWordbookId(userId)]);
   // 队列、到期复习、今日统计都只看当前词库的进度作用域：开了独立进度的词库不会把全局进度里到期的词混进来
   const scope = await scopeOfBook(userId, bookId);
   // 今天 = study_date 等于客户端本地日期；用服务器 UTC 时刻切会让时区不同的用户错开一天（审计 F035）
   const studyDate = toDate(today)!;
-  const todayLogs = await prisma.studyLog.findMany({ where: { userId, studyDate, scope }, orderBy: { studiedAt: "asc" }, select: { wordId: true, result: true, source: true } });
-  // 队列排除：今天已经打过认识 / 已掌握的词都不再出现（不论来源）；
-  // 按每个词今天最后一条记录算，与 rateWord 的守卫一致——认识之后又「重新记」的词按新词重新进队列
+  const activeBookIds = settings.activeBookIds?.length ? settings.activeBookIds : (bookId ? [bookId] : []);
+  const memberWhere = activeBookIds.length
+    ? Prisma.validator<Prisma.WordbookWordWhereInput>()({ wordbookId: { in: activeBookIds }, word: { progress: { none: { userId, scope, status: { in: ["learning", "mastered", "removed"] } } } } })
+    : null;
+
+  // 并行拉取今日日志与未背新词集合，省掉 1 次跨洋 Neon RTT
+  const [todayLogs, remainRows] = await Promise.all([
+    prisma.studyLog.findMany({ where: { userId, studyDate, scope }, orderBy: { studiedAt: "asc" }, select: { wordId: true, result: true, source: true } }),
+    memberWhere ? prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], select: { wordId: true } }) : Promise.resolve([]),
+  ]);
   const doneToday = doneTodayIds(todayLogs);
-  // 首页的「今日已完成」只算学习卡上真正学完的词；手动标熟（master）不计入今日学习数
   const doneStudying = new Set(todayLogs.filter((l) => l.source === "study" && l.result === "know").map((l) => l.wordId));
-  // 只有学习卡上的打分才算「今天学过」：列表页的已掌握 / 移出 / 重新记也写 study_log，
-  // 一起算进去的话批量整理词库会把当天的新词配额吃光（审计 F024）
   const startedToday = new Set(todayLogs.filter((l) => l.source === "study" && (l.result === "know" || l.result === "fuzzy")).map((l) => l.wordId));
 
   // 复习：到期 learning 词，按 due 升序，受每日复习上限；今天刚学过/打过分的词最早明天再复习，不在当天立刻重现
   const skipReviewToday = Array.from(new Set([...doneToday, ...startedToday]));
   const dueWhere = Prisma.validator<Prisma.UserWordProgressWhereInput>()({ userId, scope, status: "learning", dueDate: { lte: toDate(today)! }, wordId: { notIn: skipReviewToday } });
-  const reviewsRaw = opts.statsOnly ? [] : await prisma.userWordProgress.findMany({
-    where: dueWhere,
-    orderBy: { dueDate: "asc" }, take: settings.reviewLimit, include: { word: { include: AI_CARD_SELECT } },
-  });
-  const reviewCount = opts.statsOnly ? Math.min(settings.reviewLimit, await prisma.userWordProgress.count({ where: dueWhere })) : reviewsRaw.length;
-  const reviewDeferred = await prisma.userWordProgress.count({ where: { userId, scope, status: "learning", dueDate: { lte: toDate(today)! } } }) - reviewCount;
+  const [reviewsRaw, reviewCountRaw, reviewTotalRaw] = await Promise.all([
+    opts.statsOnly
+      ? Promise.resolve([])
+      : prisma.userWordProgress.findMany({
+          where: dueWhere,
+          orderBy: { dueDate: "asc" }, take: settings.reviewLimit, include: { word: { include: AI_CARD_SELECT } },
+        }),
+    opts.statsOnly ? prisma.userWordProgress.count({ where: dueWhere }) : Promise.resolve(0),
+    opts.statsOnly ? Promise.resolve(0) : prisma.userWordProgress.count({ where: { userId, scope, status: "learning", dueDate: { lte: toDate(today)! } } }),
+  ]);
+  const reviewCount = opts.statsOnly ? Math.min(settings.reviewLimit, reviewCountRaw) : reviewsRaw.length;
+  const reviewDeferred = opts.statsOnly ? 0 : Math.max(0, reviewTotalRaw - reviewCount);
 
   // 新词：当前词库中无 progress 的词（或 status=new，如重新记后），按 sort_order / 随机，补足配额
   let newsRaw: Array<{ wordId: string; word: DictPart & WordAiRelations<AiCardRow> & { spelling: string; display: string | null } }> = [];
   let newRemaining = 0;
   let newCount = 0;
-  const activeBookIds = settings.activeBookIds?.length ? settings.activeBookIds : (bookId ? [bookId] : []);
   const learnGroup = settings.learnGroupSize || 10;
   const reviewGroup = settings.reviewGroupSize || 20;
   let groupGoal = learnGroup;
-  if (activeBookIds.length) {
-    const memberWhere = Prisma.validator<Prisma.WordbookWordWhereInput>()({ wordbookId: { in: activeBookIds }, word: { progress: { none: { userId, scope, status: { in: ["learning", "mastered", "removed"] } } } } });
-    // 去重统计所有在学词库的总剩余未背词数
-    const remainRows = await prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], select: { wordId: true } });
+  if (activeBookIds.length && memberWhere) {
     newRemaining = remainRows.length;
     const effectiveLearnGoal = smartGroupGoal(newRemaining, learnGroup);
     // 流式词池多拉 20 个跨组新鲜词作为缓冲，避免标熟或背到后半段时词池见底、只剩一两个词打转

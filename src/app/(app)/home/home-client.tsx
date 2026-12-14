@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
 import { api, localToday } from "@/lib/client/api";
+import { prefetchStudyQueue } from "@/lib/client/prefetch";
 import "./home.css";
 
 type Today = {
@@ -53,11 +54,23 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
 
             <div className="bubei-bottom">
               <div className="bubei-cards">
-                <Link href={learnHref} className="bubei-action-card">
+                <Link
+                  href={learnHref}
+                  prefetch={true}
+                  className="bubei-action-card"
+                  onMouseEnter={() => prefetchStudyQueue(data.stats.newCount > 0 ? "learn" : "all", data.stats.newCount <= 0)}
+                  onPointerDown={() => prefetchStudyQueue(data.stats.newCount > 0 ? "learn" : "all", data.stats.newCount <= 0)}
+                >
                   <span className="bubei-card-label">Learn</span>
                   <span className="bubei-card-num">{data.stats.newCount}</span>
                 </Link>
-                <Link href="/study?mode=review" className="bubei-action-card">
+                <Link
+                  href="/study?mode=review"
+                  prefetch={true}
+                  className="bubei-action-card"
+                  onMouseEnter={() => prefetchStudyQueue("review", false)}
+                  onPointerDown={() => prefetchStudyQueue("review", false)}
+                >
                   <span className="bubei-card-label">Review</span>
                   <span className="bubei-card-num">{data.stats.reviewCount}</span>
                 </Link>

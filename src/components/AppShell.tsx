@@ -8,6 +8,7 @@ import RunPill from "./RunPill";
 import WordSearch from "./WordSearch";
 import { IconBooks, IconSettings, IconStudy } from "./Icons";
 import { useUser } from "./UserContext";
+import { prefetchMyWords } from "@/lib/client/prefetch";
 
 const NAV = [
   { key: "study", label: "学习", href: "/home", Icon: IconStudy },
@@ -41,7 +42,17 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
   }, [pathname]);
 
   const links = NAV.map(({ key, label, href, Icon }) => (
-    <Link key={key} href={href} prefetch={true} className={key === nav ? "active" : undefined} aria-label={label} title={label}><Icon /><span>{label}</span></Link>
+    <Link
+      key={key}
+      href={href}
+      prefetch={true}
+      className={key === nav ? "active" : undefined}
+      aria-label={label}
+      title={label}
+      onMouseEnter={key === "books" ? () => { void prefetchMyWords().catch(() => {}); } : undefined}
+    >
+      <Icon /><span>{label}</span>
+    </Link>
   ));
   return (
     <>
