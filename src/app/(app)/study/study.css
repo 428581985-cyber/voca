@@ -24,6 +24,12 @@ body{overscroll-behavior:none}
 }
 .bubei-top-icon:hover:not(:disabled){color:var(--text);background:rgba(255,255,255,.06)}
 .bubei-top-icon:disabled{opacity:.3;cursor:default}
+.bubei-top-star{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0}
+.bubei-top-star svg{width:17px;height:17px}
+.bubei-top-star.starred{color:#f0b84c}
+.bubei-top-star.pop{animation:top-icon-pop .32s cubic-bezier(.22,1,.36,1)}
+.bubei-top-icon.master-pop{color:#4db89c;background:rgba(77,184,156,.16);animation:top-icon-pop .36s cubic-bezier(.22,1,.36,1)}
+@keyframes top-icon-pop{0%{transform:scale(1)}45%{transform:scale(1.26)}100%{transform:scale(1)}}
 
 .study-wrap{max-width:640px;margin:0 auto;padding:24px}
 

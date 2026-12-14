@@ -135,14 +135,19 @@ function Study() {
   const alive = useRef(true);
   const [busy, setBusy] = useState(false);
   const cache = useRef(new Map<string, Detail>());
-  const counts = useRef({ know: 0, all: 0, newN: 0, reviewN: 0 });
+  const counts = useRef({ know: 0, all: 0, newN: 0, reviewN: 0, masterN: 0 });
   const summaryRef = useRef<Array<{
     spelling: string;
     display: string | null;
     phonetic: { us: string; uk: string } | null;
     meanings: Array<{ pos: string; defs: string[] }>;
     reviewLabel: string;
+    sortDays: number;
+    mastered?: boolean;
   }>>([]);
+  const [myWordIds, setMyWordIds] = useState<Set<string>>(() => new Set());
+  const [starPop, setStarPop] = useState(false);
+  const [masterFlash, setMasterFlash] = useState(false);
   const cur = curId ? pool.find((x) => x.wordId === curId) : undefined;
   const curRef = useRef(cur);
   curRef.current = cur;
@@ -308,6 +313,11 @@ function Study() {
 
   useEffect(() => onWordChanged((s) => { cache.current.delete(s); }), []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; stopSpeaking(); }; }, []);
+  useEffect(() => {
+    api<{ words: Array<{ wordId: string }> }>("/api/my-words")
+      .then((r) => { if (alive.current) setMyWordIds(new Set(r.words.map((w) => w.wordId))); })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!cur) { setFrontExamples([]); setFrontKeywords([]); return; }
@@ -369,23 +379,37 @@ function Study() {
     return res;
   }, [toast, userId]);
 
-  const recordSummary = useCallback((item: Item, d: Detail | null, nextInterval?: number, mastered = false) => {
-    const reviewLabel = mastered
-      ? "已掌握"
-      : nextInterval == null || nextInterval <= 0
-        ? "今天待复习"
-        : `${nextInterval} 天后复习`;
+  const recordSummary = useCallback((item: Item, d: Detail | null, nextInterval?: number, mastered = false, manualMaster = false) => {
+    const isMastered = mastered || manualMaster || nextInterval === -1;
+    const reviewLabel = manualMaster
+      ? "已标熟"
+      : isMastered
+        ? "已掌握"
+        : nextInterval == null || nextInterval <= 0
+          ? "1 天后复习"
+          : `${nextInterval} 天后复习`;
+    const sortDays = isMastered ? 99999 : Math.max(1, nextInterval ?? 1);
     const entry = {
       spelling: item.spelling,
       display: item.display ?? d?.display ?? null,
       phonetic: d?.view.phonetic ?? item.phonetic ?? null,
       meanings: (d?.view.meanings ?? []).map((m) => ({ pos: m.pos, defs: m.senses.map((s) => s.zh) })),
       reviewLabel,
+      sortDays,
+      mastered: isMastered,
     };
     const list = summaryRef.current;
     const exist = list.findIndex((x) => x.spelling === item.spelling);
     if (exist >= 0) list[exist] = entry;
     else list.push(entry);
+  }, []);
+
+  const estimateNextDays = useCallback((item: Item, d: Detail | null): number => {
+    if (item.kind === "new" || item.lapsed) return 1;
+    const lbl = d?.labels?.know ?? "";
+    if (lbl.includes("已掌握")) return -1;
+    const m = lbl.match(/(\d+)/);
+    return m ? Number(m[1]) : 1;
   }, []);
 
   const showAnswer = useCallback(async (outcome: AnswerOutcome) => {
@@ -416,102 +440,133 @@ function Study() {
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
     stopSpeaking();
     setAutoPlayingEx(false);
-    const nextStep = step + 1;
-    setDone(nextDone);
-    setTotal(nextGoal);
-    setDetail(null);
-    setDetailErr("");
-    setScreen("front");
     if (!alive.current) return;
 
     const remainingCount = nextPool.filter((x) => !x.graduated && !x.mastered).length;
     if (nextDone >= nextGoal || remainingCount === 0) {
-      // 保留跨组已见但未毕业词的完整状态，点「再学一组」无缝接着学
+      // 完成本组：不要切回 front（彻底避免跳转小结前闪出下一个词）
+      setDone(nextDone);
+      setTotal(nextGoal);
       try {
         const carryItems = mode === "review"
           ? []
           : nextPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
         localStorage.removeItem(sessionKeyOf(mode, extra));
         localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems }));
+        const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
         sessionStorage.setItem("voca_last_summary", JSON.stringify({
-          items: summaryRef.current,
+          items: sortedItems,
           totalDone: nextDone,
+          mode,
+          masteredCount: counts.current.masterN,
         }));
       } catch { /* ignore */ }
       const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-      router.replace(`/study/done?new=${counts.current.newN}&review=${counts.current.reviewN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`);
+      router.replace(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`);
       return;
     }
 
+    const nextStep = step + 1;
+    setDone(nextDone);
+    setTotal(nextGoal);
+    setDetail(null);
+    setDetailErr("");
+    setScreen("front");
     const picked = pickNextWord(nextPool, nextStep, lastWordId);
     setPool(picked.nextPool);
     setCurId(picked.nextId);
     setStep(nextStep);
     window.scrollTo(0, 0);
-  }, [step, router, extra]);
+  }, [step, router, extra, mode]);
 
-  /** 答案页确认：action="pass"|"fail"|"master" */
-  const confirmAnswer = useCallback(async (action: AnswerOutcome) => {
+  /** 答案页确认（全链路 0ms 乐观切词，后台静默落库，彻底消除按空格等待半秒） */
+  const confirmAnswer = useCallback((action: AnswerOutcome) => {
     if (screen !== "answer" || !cur || busy) return;
-    setBusy(true);
-    try {
-      // 1. 确认标为熟词：提交 master，不计入今日学习数与小结，以后不再出现
-      if (action === "master") {
-        await submitServerRate(cur, "master");
-        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, mastered: true } : x));
-        const remaining = nextPool.filter((x) => !x.graduated && !x.mastered).length;
-        const nextGoal = Math.min(total, done + remaining);
-        finishOrAdvance(nextPool, done, nextGoal, cur.wordId);
-        return;
-      }
+    // 1. 确认标为熟词：后台提交 master，记录进小结（绿色「已标熟」），0ms 切下一词
+    if (action === "master") {
+      void submitServerRate(cur, "master");
+      counts.current.masterN++;
+      recordSummary(cur, detail, -1, true, true);
+      setMyWordIds((prev) => { if (!prev.has(cur.wordId)) return prev; const n = new Set(prev); n.delete(cur.wordId); return n; });
+      const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, mastered: true } : x));
+      const remaining = nextPool.filter((x) => !x.graduated && !x.mastered).length;
+      const nextGoal = Math.min(total, done + remaining);
+      finishOrAdvance(nextPool, done, nextGoal, cur.wordId);
+      return;
+    }
 
-      counts.current.all++;
-      if (action === "pass") counts.current.know++;
+    counts.current.all++;
+    if (action === "pass") counts.current.know++;
 
-      const isFourRound = cur.kind === "new" || !!cur.lapsed;
-      if (isFourRound) {
-        if (action === "pass") {
-          const nextStage = cur.stage + 1;
-          if (nextStage >= 4) {
-            const r = await submitServerRate(cur, "know", !!cur.lapsed);
-            if (cur.kind === "new") counts.current.newN++;
-            else counts.current.reviewN++;
-            recordSummary(cur, detail, r?.nextInterval ?? 1);
-            const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 4, graduated: true } : x));
-            finishOrAdvance(nextPool, done + 1, total, cur.wordId);
-          } else {
-            const gap = nextGap(nextStage, step, false);
-            const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: nextStage, dueAt: step + 1 + gap } : x));
-            finishOrAdvance(nextPool, done, total, cur.wordId);
-          }
+    const isFourRound = cur.kind === "new" || !!cur.lapsed;
+    if (isFourRound) {
+      if (action === "pass") {
+        const nextStage = cur.stage + 1;
+        if (nextStage >= 4) {
+          void submitServerRate(cur, "know", !!cur.lapsed);
+          if (cur.kind === "new") counts.current.newN++;
+          else counts.current.reviewN++;
+          recordSummary(cur, detail, 1);
+          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 4, graduated: true } : x));
+          finishOrAdvance(nextPool, done + 1, total, cur.wordId);
         } else {
-          // 答错 / 不认识 / 记错了：所有绿点变灰归零重学，2~3 步后趁热补考
-          const gap = nextGap(0, step, true);
-          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
+          const gap = nextGap(nextStage, step, false);
+          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: nextStage, dueAt: step + 1 + gap } : x));
           finishOrAdvance(nextPool, done, total, cur.wordId);
         }
       } else {
-        // 首次复习词：认识直接过关；不认识则转入新词 4 轮重学
-        if (action === "pass") {
-          const r = await submitServerRate(cur, "know");
-          counts.current.reviewN++;
-          recordSummary(cur, detail, r?.nextInterval ?? 1);
-          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));
-          finishOrAdvance(nextPool, done + 1, total, cur.wordId);
-        } else {
-          const gap = nextGap(0, step, true);
-          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
-          finishOrAdvance(nextPool, done, total, cur.wordId);
-        }
+        // 答错 / 不认识 / 记错了：所有绿点变灰归零重学，2~3 步后趁热补考
+        const gap = nextGap(0, step, true);
+        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
+        finishOrAdvance(nextPool, done, total, cur.wordId);
       }
-    } finally {
-      setBusy(false);
+    } else {
+      // 首次复习词：认识 0ms 乐观过关（后台落库）；不认识则转入新词 4 轮重学
+      if (action === "pass") {
+        const estDays = estimateNextDays(cur, detail);
+        void submitServerRate(cur, "know");
+        counts.current.reviewN++;
+        recordSummary(cur, detail, estDays, estDays === -1);
+        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));
+        finishOrAdvance(nextPool, done + 1, total, cur.wordId);
+      } else {
+        const gap = nextGap(0, step, true);
+        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
+        finishOrAdvance(nextPool, done, total, cur.wordId);
+      }
     }
-  }, [screen, cur, busy, pool, step, done, total, detail, submitServerRate, recordSummary, finishOrAdvance]);
+  }, [screen, cur, busy, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance]);
 
-  /** Del 键 / 顶栏「熟」：先进入该词结果页，用户点「下一词」才标熟，点「记错了」则不算熟词继续学 */
+  /** 顶栏星标：一键切换加入/移出「我的生词」 */
+  const toggleStar = useCallback(() => {
+    if (!cur) return;
+    const wid = cur.wordId;
+    const sp = cur.spelling;
+    const isStarred = myWordIds.has(wid);
+    setStarPop(true);
+    setTimeout(() => setStarPop(false), 320);
+    setMyWordIds((prev) => {
+      const next = new Set(prev);
+      if (isStarred) next.delete(wid);
+      else next.add(wid);
+      return next;
+    });
+    if (isStarred) {
+      api("/api/my-words", { method: "DELETE", json: { wordId: wid } })
+        .then(() => toast("已移出「我的生词」"))
+        .catch(() => {});
+    } else {
+      api("/api/my-words", { method: "POST", json: { spelling: sp, source: "web" } })
+        .then(() => toast("已加入「我的生词」"))
+        .catch(() => {});
+    }
+  }, [cur, myWordIds, toast]);
+
+  /** Del 键 / 顶栏「熟」：给按钮一个微弹绿反馈，同时进入结果页确认 */
   const triggerMaster = useCallback(() => {
     if (!cur || busy) return;
+    setMasterFlash(true);
+    setTimeout(() => setMasterFlash(false), 360);
     if (screen === "front") {
       showAnswer("master");
     } else if (screen === "answer") {
@@ -560,7 +615,18 @@ function Study() {
         <div className="study-top-actions">
           <button
             type="button"
-            className="bubei-top-icon"
+            className={"bubei-top-icon bubei-top-star" + (myWordIds.has(cur.wordId) ? " starred" : "") + (starPop ? " pop" : "")}
+            title={myWordIds.has(cur.wordId) ? "已在我的生词（点击移出）" : "加入我的生词"}
+            aria-label={myWordIds.has(cur.wordId) ? "移出我的生词" : "加入我的生词"}
+            onClick={toggleStar}
+          >
+            <svg viewBox="0 0 24 24" fill={myWordIds.has(cur.wordId) ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+              <path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className={"bubei-top-icon" + (masterFlash ? " master-pop" : "")}
             title="标为熟词（快捷键 Del）"
             aria-label="标为熟词"
             disabled={busy}
@@ -756,7 +822,7 @@ function ChoiceCard({
             </div>
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
-              <span className="ipa">{item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "—"}</span>
+              {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
             </div>
           </>
         ) : (
@@ -772,7 +838,7 @@ function ChoiceCard({
             </div>
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
-              <span className="ipa">{item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "—"}</span>
+              {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
             </div>
           </>
         )}
@@ -918,7 +984,7 @@ function RecallCard({
         </div>
         <div className="phonetic-row" onClick={(e) => { e.stopPropagation(); speakWord(item.spelling, vk); }}>
           <span className="spk-ico"><IconSpeaker /></span>
-          <span className="ipa">{item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "—"}</span>
+          {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
         </div>
         <div className="bubei-mask-bars" onClick={triggerMaskTip}>
           {maskTip ? (

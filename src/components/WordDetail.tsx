@@ -464,7 +464,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
             </div>
             <div className="phonetic-row" onClick={() => speakWord(detail.spelling, vk)}>
               <span className="spk-ico"><IconSpeaker /></span>
-              <span className="ipa">{v.phonetic ? (accent === "uk" ? v.phonetic.uk : v.phonetic.us) : "—"}</span>
+              {v.phonetic && <span className="ipa">{accent === "uk" ? v.phonetic.uk : v.phonetic.us}</span>}
             </div>
           </div>
 
@@ -660,7 +660,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
           </div>
           <div className="peek-phone-row" onClick={() => speakWord(detail.spelling, vk)}>
             <span className="spk-ico"><IconSpeaker /></span>
-            <span className="phonetic">{v.phonetic ? (accent === "uk" ? v.phonetic.uk : v.phonetic.us) : "—"}</span>
+            {v.phonetic && <span className="phonetic">{accent === "uk" ? v.phonetic.uk : v.phonetic.us}</span>}
           </div>
           {dictDefs.length > 0 && (
             <div className="bubei-dict-defs">

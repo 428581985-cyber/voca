@@ -62,6 +62,9 @@
 .summary-due{
   font-size:14px;color:var(--faint);white-space:nowrap;
 }
+.summary-due.mastered{
+  color:#4db89c;font-weight:500;
+}
 
 .summary-expanded{
   display:flex;align-items:flex-end;justify-content:space-between;gap:16px;

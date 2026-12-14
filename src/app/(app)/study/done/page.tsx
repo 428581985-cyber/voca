@@ -14,11 +14,15 @@ type SummaryItem = {
   phonetic: { us: string; uk: string } | null;
   meanings: Array<{ pos: string; defs: string[] }>;
   reviewLabel: string;
+  sortDays?: number;
+  mastered?: boolean;
 };
 
 type SavedSummary = {
   items: SummaryItem[];
   totalDone: number;
+  mode?: "all" | "learn" | "review";
+  masteredCount?: number;
 };
 
 function EyeOpenIcon() {
@@ -46,7 +50,13 @@ function Done() {
   const { settings } = useMe();
   const vk = voiceKeyOf(settings.accent, settings.voice);
   const [items, setItems] = useState<SummaryItem[]>([]);
-  const [totalDone, setTotalDone] = useState(Number(p.get("new") ?? 0) + Number(p.get("review") ?? 0));
+  const newParam = Number(p.get("new") ?? 0);
+  const reviewParam = Number(p.get("review") ?? 0);
+  const masterParam = Number(p.get("master") ?? 0);
+  const modeParam = p.get("mode");
+  const [totalDone, setTotalDone] = useState(newParam + reviewParam);
+  const [masteredCount, setMasteredCount] = useState(masterParam);
+  const [summaryMode, setSummaryMode] = useState<string>(modeParam ?? (reviewParam > 0 && newParam === 0 ? "review" : "learn"));
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
 
@@ -56,8 +66,18 @@ function Done() {
       const raw = sessionStorage.getItem("voca_last_summary");
       if (raw) {
         const parsed = JSON.parse(raw) as SavedSummary;
-        if (Array.isArray(parsed.items)) setItems(parsed.items);
-        if (typeof parsed.totalDone === "number" && parsed.totalDone > 0) setTotalDone(parsed.totalDone);
+        if (Array.isArray(parsed.items)) {
+          const sorted = [...parsed.items].sort((a, b) => {
+            const ma = a.mastered || a.reviewLabel === "已标熟" || a.reviewLabel === "已掌握" ? 1 : 0;
+            const mb = b.mastered || b.reviewLabel === "已标熟" || b.reviewLabel === "已掌握" ? 1 : 0;
+            if (ma !== mb) return ma - mb;
+            return (a.sortDays ?? 9999) - (b.sortDays ?? 9999);
+          });
+          setItems(sorted);
+        }
+        if (typeof parsed.totalDone === "number" && parsed.totalDone >= 0) setTotalDone(parsed.totalDone);
+        if (typeof parsed.masteredCount === "number") setMasteredCount(parsed.masteredCount);
+        if (parsed.mode) setSummaryMode(parsed.mode);
       }
     } catch { /* ignore */ }
     return () => { stopSpeaking(); };
@@ -121,7 +141,7 @@ function Done() {
                 {!open ? (
                   <div className="summary-collapsed">
                     <span className="summary-word">{it.display ?? it.spelling}</span>
-                    <span className="summary-due">{it.reviewLabel}</span>
+                    <span className={"summary-due" + (it.mastered || it.reviewLabel === "已标熟" || it.reviewLabel === "已掌握" ? " mastered" : "")}>{it.reviewLabel}</span>
                   </div>
                 ) : (
                   <div className="summary-expanded">
@@ -159,9 +179,14 @@ function Done() {
       </div>
 
       <footer className="summary-footer">
-        <div className="summary-count">今日已学 <b>{totalDone}</b> 词</div>
+        <div className="summary-count">
+          {summaryMode === "review" ? "本组已复习" : "本组已学"} <b>{totalDone}</b> 词
+          {masteredCount > 0 && <> · 标熟 <b>{masteredCount}</b> 词</>}
+        </div>
         <div className="summary-actions">
-          <Link className="summary-btn primary" href="/study?extra=1">再学一组</Link>
+          <Link className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"}>
+            {summaryMode === "review" ? "继续复习" : "再学一组"}
+          </Link>
           <Link className="summary-btn ghost" href="/home">休息一下</Link>
         </div>
       </footer>

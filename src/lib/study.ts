@@ -1,5 +1,6 @@
 import { Prisma, type StudySource } from "@prisma/client";
 import { wordFreq, type WordFreq } from "./dict";
+import { fetchYoudaoDict } from "./dict-db";
 import { wordCore, wordView, type WordView, type DictPart } from "./word-view";
 import { AI_CARD_SELECT, AI_RUN_SELECT, aiDetailSelect, aiProvidersWithData, aiRowOf, isFullAiRow, pickAi, type AiPreference, type WordAiRelations, AI_PROVIDERS, type AiProvider } from "./ai/providers";
 import { generateAvailable, isGenerating } from "./ai/generate-state";
@@ -223,6 +224,16 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
   if (view.examples.length === 0 && word.id) {
     const fetched = await fetchAndCacheExamples(word.id, word.spelling);
     if (fetched.length) view.examples = fetched;
+  }
+  if (!view.phonetic && word.id) {
+    const yd = await fetchYoudaoDict(word.spelling);
+    if (yd?.phonetic) {
+      const ph = yd.phonetic.replace(/^\/|\/$/g, "").trim();
+      if (ph) {
+        view.phonetic = { us: `/${ph}/`, uk: `/${ph}/` };
+        prisma.word.update({ where: { id: word.id }, data: { phonetic: ph } }).catch(() => {});
+      }
+    }
   }
   if (view.meaningsSource !== "ai") view.meanings = sortMeaningsByPosFreq(view.meanings, dictMeta?.pos);
   // 例句每次请求随机排序：自动朗读只读第一条，换个顺序就等于换一条例句（需求 3.2.5）

@@ -74,7 +74,7 @@ export async function GET(req: Request) {
   const accent: "us" | "uk" = u.searchParams.get("accent") === "uk" ? "uk" : "us";
   const voice: "female" | "male" = u.searchParams.get("voice") === "male" ? "male" : "female";
   const kind: "word" | "sentence" = u.searchParams.get("kind") === "sentence" || raw.includes(" ") ? "sentence" : "word";
-  const key = kind === "sentence" ? `edge:${accent}_${voice}:${raw.toLowerCase()}` : `yd:${accent}:${raw.toLowerCase()}`;
+  const key = kind === "sentence" ? `edge:${accent}_${voice}:${raw.toLowerCase()}` : `yd2:${accent}:${raw.toLowerCase()}`;
 
   const hit = memCache.get(key);
   if (hit) return mp3Response(hit);
@@ -101,12 +101,11 @@ export async function GET(req: Request) {
       // Edge 临时不可用时静默回退有道
     }
   } else {
-    // 单词统一小写请求有道，避免 Boston 等首字母大写词命中异常旧版音频；
-    // 若命中异常 ID3v2.3 旧剪辑或超大异常文件（>28KB），自动回退 Edge 神经网络标准发音
+    // 单词统一小写请求有道；若命中异常 ID3v2.3 旧剪辑或超长异常文件（>16KB，如 boston 的 18KB 异常剪辑），自动切 Edge 神经网络标准发音
     const yd = await fetchYoudao(raw.toLowerCase(), accent);
     const isLegacyWeird = yd != null && (
       (yd[0] === 0x49 && yd[1] === 0x44 && yd[2] === 0x33 && yd[3] === 0x03) ||
-      yd.byteLength > 28000
+      yd.byteLength > 16000
     );
     if (yd && !isLegacyWeird) {
       arr = yd;
