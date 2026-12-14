@@ -379,11 +379,11 @@ body{overscroll-behavior:none}
   .study-top{height:40px;padding:0 16px}
   .front{
     height:calc(100dvh - 40px);min-height:0;overflow:hidden;
-    padding:0 14px calc(76px + env(safe-area-inset-bottom));
+    padding:0 14px calc(108px + env(safe-area-inset-bottom));
   }
   .bubei-answer-wrap{
     height:calc(100dvh - 40px);min-height:0;overflow:hidden;
-    padding:0 14px calc(68px + env(safe-area-inset-bottom));
+    padding:0 14px calc(108px + env(safe-area-inset-bottom));
   }
   .bubei-answer{min-height:0;overflow:hidden}
   .front-top,.bubei-ans-head{padding:4px 4px 6px}
@@ -404,7 +404,7 @@ body{overscroll-behavior:none}
   .bubei-derived-row,.bubei-syn-row,.bubei-root-box,.bubei-root-origin{font-size:14.5px;line-height:1.5}
   .bubei-syn-label{font-size:12px}
   .bubei-sub-foot{padding-top:4px;flex:none}
-  .bubei-choices{gap:9px;padding:8px 0 6px}
+  .bubei-choices{margin-top:28px;gap:10px;padding:0}
   .bubei-choice-card{height:68px;min-height:68px;padding:10px 14px;border-radius:13px}
   .front-bottom-bar{padding-bottom:calc(10px + env(safe-area-inset-bottom));gap:12px}
 }
