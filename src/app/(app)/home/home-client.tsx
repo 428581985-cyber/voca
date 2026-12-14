@@ -18,10 +18,13 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
   const [book, setBook] = useState<Book | null>(initialBook);
   const [err, setErr] = useState("");
   useEffect(() => {
-    if (localToday() === initial.today) return;
-    Promise.all([api<Today>(`/api/study/today?date=${localToday()}`), api<{ wordbooks: Book[] }>("/api/wordbooks?scope=current")])
-      .then(([t, b]) => { setData(t); setBook(b.wordbooks.find((x) => x.isCurrent) ?? null); })
-      .catch((e) => setErr((e as Error).message));
+    // 配合 0ms 路由缓存：进入首页立刻展示缓存数字，同时后台静默拉最新 Learn/Review 计数
+    api<Today>(`/api/study/today?date=${localToday()}&statsOnly=1`)
+      .then((t) => {
+        setData((prev) => ({ ...prev, today: t.today ?? localToday(), hasBook: t.hasBook, stats: t.stats }));
+        if (t.hasBook && !book) setBook({ id: "active", name: "", wordCount: 0, learned: 0, isCurrent: true, ownProgress: false });
+      })
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [dateLine, setDateLine] = useState("");

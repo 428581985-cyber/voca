@@ -73,7 +73,7 @@ export const CONFIG_DEFAULTS: Record<string, string> = {
   "legal.terms": "",
 };
 
-const CACHE_MS = 60_000;
+const CACHE_MS = 30 * 60_000;
 let cache: { at: number; values: Record<string, string> } | null = null;
 let warnedMissing = new Set<string>();
 

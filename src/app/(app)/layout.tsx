@@ -20,9 +20,10 @@ export default async function AppLayout({ children, detail }: { children: React.
   }
   // 设置来自会话那次查询（getSettings 走请求级缓存，不再查库），当前词库与条款版本各一次轻查询；
   // 有了它们客户端就不用再打 /api/me（性能优化 P1-1）
-  const [settings, currentWordbookId, version] = await Promise.all([
-    getSettings(user.id), getCurrentWordbookId(user.id), getConfig("legal.version"),
+  const [settings, version] = await Promise.all([
+    getSettings(user.id), getConfig("legal.version"),
   ]);
+  const currentWordbookId = settings.activeBookIds?.[0] ?? await getCurrentWordbookId(user.id);
   return (
     <UserProvider user={{ id: user.id, email: user.email, settings, currentWordbookId, termsOutdated: user.termsVersion !== version }}>
       {children}

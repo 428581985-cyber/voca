@@ -7,6 +7,11 @@ export const GET = withUser(async (req, _ctx, user) => {
   const today = resolveToday(sp.get("date"));
   const rawMode = sp.get("mode");
   const mode = rawMode === "learn" || rawMode === "review" ? rawMode : "all";
+  const statsOnly = sp.get("statsOnly") === "1";
+  if (statsOnly) {
+    const q = await buildTodayQueue(user.id, today, { mode, statsOnly: true });
+    return ok({ today, ...q, totals: { learned: 0, mastered: 0 } });
+  }
   const [q, t] = await Promise.all([buildTodayQueue(user.id, today, { mode }), totals(user.id)]);
   return ok({ today, ...q, totals: t });
 });

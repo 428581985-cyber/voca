@@ -14,6 +14,11 @@ const APP_VERSION = (process.env.NEXT_PUBLIC_APP_VERSION ||= buildVersion());
 
 const nextConfig: NextConfig = {
   devIndicators: false,
+  experimental: {
+    // 恢复 Next.js 客户端动态路由缓存（30 秒）：配合 Link prefetch 与悬停预取，
+    // 在 /home、/wordbooks、/settings、/word/xxx 之间切换与返回真正实现 0ms 瞬切，不再每次硬等跨洋 SSR
+    staleTimes: { dynamic: 30, static: 180 },
+  },
   env: { NEXT_PUBLIC_APP_VERSION: APP_VERSION },
   // 部署用最小产物：.next/standalone（配合 .next/static 与 public 同步到服务器）
   output: "standalone",

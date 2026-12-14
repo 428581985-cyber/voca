@@ -108,7 +108,14 @@ function cleanPairs(list: AiPairs | null): AiPairs {
       en: p.en.replace(DIRTY_MARKS, "").replace(/\s{2,}/g, " ").trim(),
       zh: p.zh.replace(DIRTY_MARKS, "").replace(/\s{2,}/g, " ").trim(),
     }))
-    .filter((p) => p.en && p.zh);
+    .filter((p) => {
+      if (!p.en || !p.zh) return false;
+      // 过滤混入词组栏的整句/长从句（如 "the wicked stepmother in the fairy tale"）：仅保留真正的短语搭配
+      if (/[.!?]/.test(p.en)) return false;
+      if (p.en.length > 42) return false;
+      if (p.en.split(/\s+/).length > 5) return false;
+      return true;
+    });
 }
 
 function inferPosFromDef(definition?: string | null, firstZh?: string): string {
