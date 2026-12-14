@@ -159,13 +159,13 @@ export async function fetchYoudaoRich(spelling: string): Promise<RichWordPayload
   }
   const translation = trLines.length ? trLines.join("\n") : null;
 
-  // 3. 精选双语例句（优先四六级/考研真题，其次双语权威）
-  const exList: Array<{ en: string; zh: string; level?: number }> = [];
+  // 3. 精选双语例句（优先精炼短句 28~95 字符，其次四六级/考研真题）
+  const exCandidates: Array<{ en: string; zh: string; level?: number }> = [];
   const exSeen = new Set<string>();
   const pushEx = (enRaw: unknown, zhRaw: unknown, level: number) => {
     const en = stripHtml(String(enRaw || ""));
     const zh = stripHtml(String(zhRaw || ""));
-    if (en.length < 10 || en.length > 210 || zh.length < 3) return;
+    if (en.length < 12 || en.length > 180 || zh.length < 3) return;
     // 若当前词是普通小写词，跳过句中首字母大写的人名/地名乌龙例句（如 "Ann Grand is a visual thinker."）
     if (/^[a-z]+$/.test(key)) {
       const capWord = key[0].toUpperCase() + key.slice(1);
@@ -176,18 +176,17 @@ export async function fetchYoudaoRich(spelling: string): Promise<RichWordPayload
     const k = en.toLowerCase();
     if (exSeen.has(k)) return;
     exSeen.add(k);
-    exList.push({ en, zh: clampZh(zh, 118), level });
+    exCandidates.push({ en, zh: clampZh(zh, 118), level });
   };
+  for (const p of j.blng_sents_part?.["sentence-pair"] ?? []) {
+    pushEx(p?.sentence, p?.["sentence-translation"], 2);
+  }
   for (const s of j.individual?.pastExamSents ?? []) {
     pushEx(s?.en, s?.zh, 2);
-    if (exList.length >= 3) break;
   }
-  if (exList.length < 3) {
-    for (const p of j.blng_sents_part?.["sentence-pair"] ?? []) {
-      pushEx(p?.sentence, p?.["sentence-translation"], 2);
-      if (exList.length >= 3) break;
-    }
-  }
+  const exRank = (en: string) => (en.length >= 28 && en.length <= 92 ? Math.abs(en.length - 58) : 120 + Math.abs(en.length - 58));
+  exCandidates.sort((a, b) => exRank(a.en) - exRank(b.en));
+  const exList = exCandidates.slice(0, 3);
   const examples = exList.length ? (AiExamplesSchema.safeParse(exList).data ?? null) : null;
 
   // 4. 纯正词组搭配（有道 phrs + 牛津高阶 10 版，严格 <= 5 词、无句末标点）

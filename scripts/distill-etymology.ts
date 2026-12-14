@@ -303,14 +303,23 @@ async function main() {
     }
 
     if (!dryRun && toWrite.length) {
-      await Promise.all(
-        toWrite.map((w) =>
-          prisma.wordAiDeepseek.update({
-            where: { wordId: w.wordId },
-            data: { etymology: w.data },
-          }),
-        ),
-      );
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await Promise.all(
+            toWrite.map((w) =>
+              prisma.wordAiDeepseek.update({
+                where: { wordId: w.wordId },
+                data: { etymology: w.data },
+              }),
+            ),
+          );
+          break;
+        } catch (err) {
+          console.error(`[写库] 第 ${attempt} 次失败:`, err instanceof Error ? err.message : err);
+          if (attempt === 3) throw err;
+          await new Promise((r) => setTimeout(r, 2000 * attempt));
+        }
+      }
       updated += toWrite.length;
     }
 

@@ -124,7 +124,8 @@
     min-height:calc(100dvh - var(--header-h) - var(--tab-h) - env(safe-area-inset-bottom));
     padding:12px 18px 20px;
   }
-  .bubei-hero-title{font-size:44px}
+  .bubei-hero-date{font-size:30px;letter-spacing:.5px}
+  .bubei-hero-title{font-size:38px}
   .bubei-cards{gap:12px}
   .bubei-action-card{padding:16px 18px}
 }

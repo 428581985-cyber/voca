@@ -71,19 +71,19 @@ export default function SettingsPage() {
           <>
             <div className="section-title">学习计划</div>
             <div className="list edge">
-              <div className="row setting wrapm">
+              <div className="row setting">
                 <div className="main"><div className="title">每组新词量</div></div>
                 <div className="ctl">
                   <input className="input num" type="number" min={5} max={50} value={s.learnGroupSize} onChange={(e) => setS({ ...s, learnGroupSize: Number(e.target.value) })} onBlur={() => save({ learnGroupSize: Math.min(50, Math.max(5, s.learnGroupSize || 10)) })} />
                 </div>
               </div>
-              <div className="row setting wrapm">
+              <div className="row setting">
                 <div className="main"><div className="title">每组复习量</div></div>
                 <div className="ctl">
                   <input className="input num" type="number" min={5} max={60} value={s.reviewGroupSize} onChange={(e) => setS({ ...s, reviewGroupSize: Number(e.target.value) })} onBlur={() => save({ reviewGroupSize: Math.min(60, Math.max(5, s.reviewGroupSize || 20)) })} />
                 </div>
               </div>
-              <div className="row setting wrapm">
+              <div className="row setting">
                 <div className="main"><div className="title">新词顺序</div></div>
                 <div className="ctl"><Seg value={s.newOrder} options={[["random", "随机"], ["book", "词库顺序"]]} onChange={(v) => save({ newOrder: v })} /></div>
               </div>

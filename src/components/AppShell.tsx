@@ -87,7 +87,7 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
           </div>
         </header>
       )}
-      {hideHeader && (
+      {hideHeader && pathname !== "/study/done" && (
         <div className="floating-corner-tools">
           <span />
           <div className="floating-corner-right">
