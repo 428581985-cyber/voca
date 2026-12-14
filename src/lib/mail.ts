@@ -15,6 +15,10 @@ export async function sendOtpMail(to: string, code: string): Promise<{ delivered
   const siteName = await getConfig("site.name");
   const expire = await getConfig("otp.expire_minutes");
   if (!key) {
+    // 个人自建部署若配置了 OWNER_LOGIN_CODE（6 位专属口令），允许跳过发信直接由本人凭口令登录
+    if (process.env.OWNER_LOGIN_CODE && /^\d{6}$/.test(process.env.OWNER_LOGIN_CODE.trim())) {
+      return { delivered: true };
+    }
     if (process.env.NODE_ENV === "production") {
       console.error(`[mail] 未配置 RESEND_API_KEY，拒绝发送验证码 → ${maskEmail(to)}`);
       throw new ApiError(503, "邮件服务未配置，暂时无法登录，请稍后再试", "mail_unconfigured");
