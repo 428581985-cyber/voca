@@ -373,3 +373,32 @@ body{overscroll-behavior:none}
 .bubei-sub-icons button svg{width:15px;height:15px}
 
 .bubei-note-card{cursor:pointer;font-size:14px;color:var(--muted);line-height:1.6}
+
+/* 手机竖屏专属尺寸适配（<=640px）：贴近真机《不背单词》比例，电脑端保持不变 */
+@media (max-width:640px){
+  .study-top{height:46px;padding:0 16px}
+  .front,.detail{padding-left:14px;padding-right:14px;padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  .front-top,.bubei-ans-head{padding:14px 4px 10px}
+  .bubei-word-row,.bubei-listen-head,.bubei-listen-bar{height:42px}
+  .front-word,.bubei-ans-head .word,.bubei-word-slot{font-size:36px;line-height:1.15}
+  .syl-dot{font-size:36px;line-height:42px}
+  .bubei-ipa-row{margin-top:6px;font-size:14px}
+  .bubei-defs{margin:10px 0 8px;gap:3px}
+  .bubei-def-line{font-size:15px;line-height:1.5}
+  .bubei-card{padding:13px 14px;border-radius:14px;margin-top:10px}
+  .bubei-ex-card{min-height:66px;margin-top:4px}
+  .bubei-ex-card .example .en,.front-examples .example .en{font-size:15px;line-height:1.55}
+  .bubei-ex-card .example .zh,.front-examples .example .zh{font-size:13.5px;margin-top:4px}
+  .bubei-sub-card{min-height:170px;gap:8px}
+  .bubei-sub-panel{gap:9px;padding:0 14px}
+  .bubei-phrase-row,.bubei-phrase-zh,.bubei-derived-pos,.bubei-derived-zh{font-size:14.5px;line-height:1.55}
+  .bubei-derived-row,.bubei-syn-row,.bubei-root-box,.bubei-root-origin{font-size:15px;line-height:1.55}
+  .bubei-syn-label{font-size:12.5px}
+  .bubei-sub-foot{padding-top:4px}
+  .bubei-choices{gap:10px;padding:12px 0 8px}
+  .bubei-choice{min-height:68px;padding:12px 14px;border-radius:12px}
+  .bubei-choice-zh{font-size:15.5px;line-height:1.4}
+  .bubei-choice-pos{font-size:13px}
+  .bubei-choice-word{font-size:16px}
+  .front-bottom-bar{padding-bottom:calc(16px + env(safe-area-inset-bottom));gap:12px}
+}
