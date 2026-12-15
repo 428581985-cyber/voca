@@ -87,6 +87,10 @@ export default function SettingsPage() {
                 <div className="main"><div className="title">新词顺序</div></div>
                 <div className="ctl"><Seg value={s.newOrder} options={[["random", "随机"], ["book", "词库顺序"]]} onChange={(v) => save({ newOrder: v })} /></div>
               </div>
+              <div className="row setting">
+                <div className="main"><div className="title">新词学完追加默写</div><div className="desc">每学完一个新词额外拼写一遍巩固</div></div>
+                <div className="ctl"><Switch checked={s.spellAfterLearn} onChange={(v) => save({ spellAfterLearn: v })} /></div>
+              </div>
             </div>
 
             <div className="section-title">发音</div>

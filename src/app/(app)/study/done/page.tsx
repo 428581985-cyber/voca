@@ -5,6 +5,7 @@ import { Suspense, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
 import { useMe } from "@/lib/client/useMe";
+import { api, localToday } from "@/lib/client/api";
 import { speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import "./done.css";
 
@@ -59,9 +60,11 @@ function Done() {
   const [summaryMode, setSummaryMode] = useState<string>(modeParam ?? (reviewParam > 0 && newParam === 0 ? "review" : "learn"));
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
+  const [hasMore, setHasMore] = useState<boolean | null>(null);
 
   useEffect(() => {
     stopSpeaking();
+    let modeResolved = modeParam ?? (reviewParam > 0 && newParam === 0 ? "review" : "learn");
     try {
       const raw = sessionStorage.getItem("voca_last_summary");
       if (raw) {
@@ -77,11 +80,25 @@ function Done() {
         }
         if (typeof parsed.totalDone === "number" && parsed.totalDone >= 0) setTotalDone(parsed.totalDone);
         if (typeof parsed.masteredCount === "number") setMasteredCount(parsed.masteredCount);
-        if (parsed.mode) setSummaryMode(parsed.mode);
+        if (parsed.mode) {
+          setSummaryMode(parsed.mode);
+          modeResolved = parsed.mode;
+        }
       }
     } catch { /* ignore */ }
-    return () => { stopSpeaking(); };
-  }, []);
+
+    // 实时检查是否还有下一组可复习/可学习词，没词了就不再显示「继续复习 / 再学一组」
+    let alive = true;
+    api<{ stats?: { newCount?: number; reviewCount?: number } }>(
+      `/api/study/today?date=${localToday()}&mode=${modeResolved}&statsOnly=1`,
+    ).then((r) => {
+      if (!alive) return;
+      const remain = modeResolved === "review" ? (r.stats?.reviewCount ?? 0) : (r.stats?.newCount ?? 0);
+      setHasMore(remain > 0);
+    }).catch(() => {});
+
+    return () => { alive = false; stopSpeaking(); };
+  }, [modeParam, newParam, reviewParam]);
 
   const allExpanded = items.length > 0 && expanded.size === items.length;
   const toggleAll = () => {
@@ -184,10 +201,18 @@ function Done() {
           {masteredCount > 0 && <> · 标熟 <b>{masteredCount}</b> 词</>}
         </div>
         <div className="summary-actions">
-          <Link className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"}>
-            {summaryMode === "review" ? "继续复习" : "再学一组"}
-          </Link>
-          <Link className="summary-btn ghost" href="/home">休息一下</Link>
+          {hasMore === false ? (
+            <Link className="summary-btn primary" href="/home">
+              {summaryMode === "review" ? "今日复习已完成 · 休息一下" : "今日已全部学完 · 休息一下"}
+            </Link>
+          ) : (
+            <>
+              <Link className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"}>
+                {summaryMode === "review" ? "继续复习" : "再学一组"}
+              </Link>
+              <Link className="summary-btn ghost" href="/home">休息一下</Link>
+            </>
+          )}
         </div>
       </footer>
 

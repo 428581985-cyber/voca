@@ -445,3 +445,69 @@ body{overscroll-behavior:none}
   .bubei-choice-card{height:76px;min-height:76px;padding:14px 18px;border-radius:12px}
   .front-bottom-bar{padding-bottom:calc(12px + env(safe-area-inset-bottom));gap:12px}
 }
+
+/* 三阶盲听 + 听音默写（1:1 复刻截图错字分层高亮，输入框直放单词主位） */
+.spell-peek-btn{
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);
+  color:var(--muted);font-size:12.5px;padding:3px 10px;border-radius:999px;cursor:pointer;
+  margin-left:10px;transition:all .15s;
+}
+.spell-peek-btn:hover{color:var(--text);border-color:rgba(255,255,255,.28)}
+.spell-stage-row{position:relative;min-height:58px;display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 18px}
+.spell-input{
+  width:100%;background:transparent;border:0;border-bottom:2px solid rgba(255,255,255,.18);
+  color:#fff;font-size:44px;font-weight:700;letter-spacing:-.01em;line-height:1.18;
+  padding:0 0 6px;outline:none;caret-color:#4db89c;
+  font-family:inherit;
+}
+.spell-input::placeholder{color:rgba(203,210,224,.26);font-size:24px;font-weight:400}
+.spell-input:focus{border-bottom-color:#4db89c}
+.spell-input-ghost{
+  position:absolute;inset:0;opacity:0;width:100%;height:100%;border:0;cursor:text;
+}
+.spell-ok-word{
+  font-size:46px;font-weight:700;color:#4db89c;line-height:1.18;letter-spacing:-.01em;
+}
+.spell-diff-wrap{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 20px;
+}
+.spell-diff-attempt{
+  font-size:44px;font-weight:700;line-height:1.18;letter-spacing:-.01em;
+}
+.spell-diff-answer{
+  font-size:38px;font-weight:700;color:#4db89c;line-height:1.18;opacity:.92;
+}
+.spell-ch-ok{color:#4db89c}
+.spell-ch-wrong{color:#e05263}
+.spell-ch-extra{color:#e69c45}
+.spell-meta-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.spell-bulb-btn{
+  display:inline-flex;align-items:center;gap:5px;
+  border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);
+  color:var(--muted);font-size:13px;padding:4px 11px;border-radius:999px;cursor:pointer;
+  transition:all .15s;
+}
+.spell-bulb-btn svg{width:14px;height:14px}
+.spell-bulb-btn.on,.spell-bulb-btn:hover{color:#e09a4b;border-color:rgba(224,154,75,.4);background:rgba(224,154,75,.1)}
+.spell-hint-zh{
+  margin-top:16px;padding:12px 16px;border-radius:12px;
+  background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);
+  color:rgba(236,238,242,.88);font-size:16px;line-height:1.55;
+}
+.spell-bottom-bar{
+  position:fixed;left:0;right:0;bottom:0;z-index:20;
+  max-width:640px;margin:0 auto;padding:14px 28px calc(22px + env(safe-area-inset-bottom));
+  display:flex;justify-content:space-between;align-items:center;
+}
+.spell-circle-btn{
+  width:48px;height:48px;border-radius:50%;
+  border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.08);
+  color:var(--text);font-size:18px;cursor:pointer;
+  display:grid;place-items:center;transition:transform .12s,background .15s;
+}
+.spell-circle-btn:active{transform:scale(.94)}
+.spell-circle-btn.primary{background:rgba(77,184,156,.22);border-color:rgba(77,184,156,.45);color:#4db89c}
+@media (max-width:640px){
+  .spell-input,.spell-ok-word,.spell-diff-attempt{font-size:34px}
+  .spell-diff-answer{font-size:30px}
+}

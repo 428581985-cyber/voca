@@ -237,7 +237,11 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
     view.examples = (row.examples as Array<{ en: string; zh: string }>).filter((e) => e?.en && e?.zh);
   }
   if (view.examples.length === 0 && word.id) {
-    const fetched = await fetchAndCacheExamples(word.id, word.spelling);
+    const fetched = await fetchAndCacheExamples(word.id, word.spelling, { preferShort: true });
+    if (fetched.length) view.examples = fetched;
+  } else if (word.id && view.examples.length > 0 && view.examples.every((e) => e.en.trim().length > 95)) {
+    // 现有例句全是长难句时，按需补抓一条 ≤ 85 字符的简洁双语短句并回写缓存
+    const fetched = await fetchAndCacheExamples(word.id, word.spelling, { preferShort: true, existing: view.examples });
     if (fetched.length) view.examples = fetched;
   }
   if (!view.phonetic && word.id) {
@@ -251,8 +255,10 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
     }
   }
   if (view.meaningsSource !== "ai") view.meanings = sortMeaningsByPosFreq(view.meanings, dictMeta?.pos);
-  // 例句每次请求随机排序：自动朗读只读第一条，换个顺序就等于换一条例句（需求 3.2.5）
-  view.examples = shuffled(view.examples);
+  // 永远把精炼短句（≤ 85 字符）排在最前，只在短句内部随机换句，绝不把长难句随机顶到第一条
+  const shortEx = view.examples.filter((e) => e.en.trim().length <= 85);
+  const longEx = view.examples.filter((e) => e.en.trim().length > 85);
+  view.examples = [...shuffled(shortEx), ...longEx];
   return {
     id: word.id, spelling: word.spelling, display: word.display ?? null, view,
     aiAvailable,
@@ -446,7 +452,7 @@ export async function rateWordsBatch(userId: string, wordIds: string[], result: 
 
 /** 今日队列里的一项：卡片正面只要音标与例句英文，答案页另取详情 */
 export type ChoiceOption = { word: string; pos: string; zh: string; correct: boolean };
-export type QueueItem = { wordId: string; spelling: string; display: string | null; kind: "review" | "new"; phonetic: { us: string; uk: string } | null; examples: string[]; choices?: ChoiceOption[] };
+export type QueueItem = { wordId: string; spelling: string; display: string | null; kind: "review" | "new"; reps?: number; phonetic: { us: string; uk: string } | null; examples: string[]; choices?: ChoiceOption[] };
 
 const cleanChoiceZh = (s: string) => s.replace(/\[[^\]]*\]\s*/g, "").replace(/【[^】]*】\s*/g, "").replace(/,\s*/g, "，").replace(/;\s*/g, "；").split(/[；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 2).join("；");
 
@@ -686,7 +692,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     }
   }
   let items: QueueItem[] = [
-    ...(mode === "learn" ? [] : reviewsRaw.map((r) => ({ wordId: r.wordId, spelling: r.word.spelling, display: r.word.display, kind: "review" as const, ...cardOf(r.word, settings.aiProvider) }))),
+    ...(mode === "learn" ? [] : reviewsRaw.map((r) => ({ wordId: r.wordId, spelling: r.word.spelling, display: r.word.display, kind: "review" as const, reps: r.reps, ...cardOf(r.word, settings.aiProvider) }))),
     ...(mode === "review" ? [] : newsRaw.map((n) => ({ wordId: n.wordId, spelling: n.word.spelling, display: n.word.display, kind: "new" as const, ...cardOf(n.word, settings.aiProvider) }))),
   ];
   if (!opts.statsOnly && effectivePoolSize > 0) items = items.slice(0, effectivePoolSize);

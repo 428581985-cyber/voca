@@ -19,17 +19,18 @@ import type { ChoiceOption, WordDetail as Detail } from "@/lib/study";
 import type { RateResult } from "@/lib/scheduler";
 import "./study.css";
 
-type TaskType = "choice" | "context" | "listen" | "bare";
+type TaskType = "choice" | "context" | "listen" | "bare" | "blind" | "spell";
 type AnswerOutcome = "pass" | "fail" | "master";
 type Item = {
   wordId: string;
   spelling: string;
   display?: string | null;
   kind: "review" | "new";
+  reps?: number;
   phonetic: { us: string; uk: string } | null;
   examples: string[];
   choices?: ChoiceOption[];
-  /** 组内进度：新词 0→1→2→3→4(过关)，复习词 0→1(过关) */
+  /** 组内进度：新词 0→1→2→3→4(或 5 若开启新词追加默写)，复习词 0→1(过关) */
   stage: number;
   /** 复习词分配的题型 */
   reviewTask?: TaskType;
@@ -92,17 +93,23 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
   return { nextPool, nextId: fresh.wordId };
 }
 
-/** 按不背单词逻辑决定当前题型：复习词首次直接回忆检验，遗忘后按新词 4 轮完整重学 */
-function taskOf(item: Item): TaskType {
+/** 三阶渐进复习 + 新词 4/5 轮学习：
+ * - 复习词（首次未遗忘）：第 1 次看词回忆 → 第 2 次盲听辨词 → 第 3 次及以上听音默写
+ * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆 (→ 4=可选听音默写)
+ */
+function taskOf(item: Item, spellAfterLearn: boolean): TaskType {
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
+    const reps = item.reps ?? 0;
+    if (reps >= 3) return "spell";
+    if (reps === 2) return "blind";
     return "context";
   }
-  // 新词（以及复习遗忘后转重学的词）4 轮：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=无例句纯看词回忆
   if (item.stage === 0) return hasChoices ? "choice" : "context";
   if (item.stage === 1) return "context";
   if (item.stage === 2) return hasChoices ? "listen" : "bare";
-  return "bare";
+  if (item.stage === 3) return "bare";
+  return spellAfterLearn ? "spell" : "bare";
 }
 
 /** 流式词池无需固定插队函数 */
@@ -129,6 +136,7 @@ function Study() {
   const [replayed, setReplayed] = useState(false);
   const [frontExamples, setFrontExamples] = useState<Array<{ en: string; zh?: string }>>([]);
   const [frontKeywords, setFrontKeywords] = useState<string[]>([]);
+  const [frontHintZh, setFrontHintZh] = useState("");
   const [exFromTop, setExFromTop] = useState<number | null>(null);
   const [autoPlayingEx, setAutoPlayingEx] = useState(false);
   const frontExRef = useRef<HTMLDivElement | null>(null);
@@ -385,7 +393,7 @@ function Study() {
   }, []);
 
   useEffect(() => {
-    if (!cur) { setFrontExamples([]); setFrontKeywords([]); return; }
+    if (!cur) { setFrontExamples([]); setFrontKeywords([]); setFrontHintZh(""); return; }
     let on = true;
     const hit = cache.current.get(cur.spelling);
     const extractKw = (d?: Detail) => {
@@ -393,12 +401,19 @@ function Study() {
       const raw = d.view.meanings.flatMap((m) => m.senses.map((s) => s.zh)).join("，");
       return raw.split(/[，,；;、（）()…\s]+/).map((s) => s.trim()).filter((s) => s.length >= 2 && s.length <= 8);
     };
+    const extractHint = (d?: Detail) => {
+      if (!d) return "";
+      const lines = d.view.meanings.slice(0, 2).map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 2).map((s) => s.zh).join("，")}`);
+      return lines.join("；") || d.view.core || "";
+    };
     setFrontExamples(hit?.view.examples.length ? hit.view.examples.map((e) => ({ en: e.en, zh: e.zh })) : cur.examples.map((en) => ({ en })));
     setFrontKeywords(extractKw(hit));
+    setFrontHintZh(extractHint(hit));
     fetchDetail(cur.spelling).then((d) => {
       if (!on) return;
       if (d.view.examples.length) setFrontExamples(d.view.examples.map((e) => ({ en: e.en, zh: e.zh })));
       setFrontKeywords(extractKw(d));
+      setFrontHintZh(extractHint(d));
     }).catch(() => {});
     return () => { on = false; };
   }, [cur, fetchDetail]);
@@ -425,7 +440,7 @@ function Study() {
   // 正面出现时只有「听音辨义」自动发音；看词选义和回忆页不点击不自动读
   useEffect(() => {
     if (screen !== "front" || !cur || meLoading) return;
-    if (taskOf(cur) === "listen") {
+    if (taskOf(cur, !!settings.spellAfterLearn) === "listen") {
       speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -577,15 +592,16 @@ function Study() {
     if (action === "pass") counts.current.know++;
 
     const isFourRound = cur.kind === "new" || !!cur.lapsed;
+    const targetStages = settings.spellAfterLearn ? 5 : 4;
     if (isFourRound) {
       if (action === "pass") {
         const nextStage = cur.stage + 1;
-        if (nextStage >= 4) {
+        if (nextStage >= targetStages) {
           void submitServerRate(cur, "know", !!cur.lapsed);
           if (cur.kind === "new") counts.current.newN++;
           else counts.current.reviewN++;
           recordSummary(cur, detail, 1);
-          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 4, graduated: true } : x));
+          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: targetStages, graduated: true } : x));
           finishOrAdvance(nextPool, done + 1, total, cur.wordId);
         } else {
           const gap = nextGap(nextStage, step, false);
@@ -613,7 +629,7 @@ function Study() {
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
-  }, [screen, cur, busy, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance]);
+  }, [screen, cur, busy, pool, step, done, total, detail, settings.spellAfterLearn, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance]);
 
   /** 顶栏星标：一键切换加入/移出「我的生词」 */
   const toggleStar = useCallback(() => {
@@ -661,7 +677,7 @@ function Study() {
       if (e.key === "Delete" && cur && !busy) { e.preventDefault(); triggerMaster(); return; }
       if (screen === "answer" && !busy) {
         if (e.key === " " || e.key === "Enter") { e.preventDefault(); confirmAnswer(answerOutcome); }
-        else if (k === "e" && answerOutcome !== "fail") { e.preventDefault(); confirmAnswer("fail"); }
+        else if (k === "e" && answerOutcome !== "fail") { e.preventDefault(); setAnswerOutcome("fail"); }
       }
     };
     document.addEventListener("keydown", onKey);
@@ -674,7 +690,7 @@ function Study() {
   if (status === "empty") return <main className="study-wrap center" style={{ padding: 40 }}><p>{mode === "review" ? "今天没有待复习的词了" : "今天没有待学的词了"}</p><Link className="btn btn-primary" href="/home">返回首页</Link></main>;
   if (!cur) return null;
 
-  const task = taskOf(cur);
+  const task = taskOf(cur, !!settings.spellAfterLearn);
   // 答案页绿点展示：首次复习答对直接给绿勾（review-pass）；其余按 4 轮进度展示
   const isFreshReviewPass = cur.kind === "review" && !cur.lapsed && answerOutcome === "pass";
   const answerDots = answerOutcome === "fail"
@@ -714,7 +730,24 @@ function Study() {
       </div>
 
       {screen === "front" ? (
-        task === "choice" || task === "listen" ? (
+        task === "spell" ? (
+          <SpellCard
+            key={`${cur.wordId}-${cur.stage}-${step}`}
+            item={cur}
+            accent={settings.accent}
+            voice={settings.voice}
+            hintZh={frontHintZh}
+            onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+          />
+        ) : task === "blind" ? (
+          <BlindListenCard
+            key={`${cur.wordId}-${cur.stage}-${step}`}
+            item={cur}
+            accent={settings.accent}
+            voice={settings.voice}
+            onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+          />
+        ) : task === "choice" || task === "listen" ? (
           <ChoiceCard
             key={`${cur.wordId}-${cur.stage}-${step}`}
             item={cur}
@@ -766,7 +799,7 @@ function Study() {
               <div className={"inner" + (answerOutcome === "fail" ? " single" : "")}>
                 <button type="button" className="rate-btn rate-know" disabled={busy} onClick={() => confirmAnswer(answerOutcome)}>下一词</button>
                 {answerOutcome !== "fail" && (
-                  <button type="button" className="rate-btn rate-fuzzy" disabled={busy} onClick={() => confirmAnswer("fail")}>记错了</button>
+                  <button type="button" className="rate-btn rate-fuzzy" disabled={busy} onClick={() => setAnswerOutcome("fail")}>记错了</button>
                 )}
               </div>
             </div>
@@ -1131,6 +1164,304 @@ function RecallCard({
       <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
     </div>
     </PickCtx.Provider>
+  );
+}
+
+/** 第 2 次复习题型：盲听辨词（隐藏拼写、自动播发音、可点「看拼写」降级） */
+function BlindListenCard({
+  item,
+  accent,
+  voice,
+  onDone,
+}: {
+  item: Item;
+  accent: "us" | "uk";
+  voice: "female" | "male";
+  onDone: (passed: boolean) => void;
+}) {
+  const vk = voiceKeyOf(accent, voice);
+  const [revealed, setRevealed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+
+  const replay = useCallback(() => {
+    setPlaying(true);
+    speakWord(item.spelling, vk);
+    setTimeout(() => setPlaying(false), 700);
+  }, [item.spelling, vk]);
+
+  useEffect(() => {
+    replay();
+  }, [replay]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
+      const k = e.key.toLowerCase();
+      if (k === "q") { e.preventDefault(); onDone(true); }
+      else if (k === "e" || e.key === "2") { e.preventDefault(); onDone(false); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onDone]);
+
+  const ipa = item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "";
+
+  return (
+    <div className="front">
+      <div className="front-top">
+        {revealed ? (
+          <div className="bubei-word-row">
+            <div className="spelling-lg">{item.display ?? item.spelling}</div>
+          </div>
+        ) : (
+          <div className="bubei-listen-head">
+            <button
+              type="button"
+              className={"bubei-listen-bar" + (playing ? " playing" : "")}
+              onClick={replay}
+              aria-label="播放发音"
+            >
+              <span className="bubei-listen-ico"><IconSpeaker /></span>
+              <span className="bubei-listen-waves" aria-hidden><i /><i /><i /></span>
+            </button>
+          </div>
+        )}
+        <div className="bubei-ipa-row">
+          <button type="button" className="bubei-ipa-btn" onClick={replay} aria-label="播放发音">
+            <span className="spk-ico"><IconSpeaker /></span>
+            {ipa && <span className="ipa">{ipa}</span>}
+          </button>
+          {!revealed && (
+            <button type="button" className="spell-peek-btn" onClick={() => setRevealed(true)}>
+              偷看拼写
+            </button>
+          )}
+        </div>
+        <p className="bubei-choice-sub">听发音回想词义（按 R 重播）</p>
+      </div>
+
+      <div className="rate-bar">
+        <div className="inner">
+          <button type="button" className="rate-btn rate-know" onClick={() => onDone(true)}>认识</button>
+          <button type="button" className="rate-btn rate-fuzzy" onClick={() => onDone(false)}>不认识</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 标准化拼写：忽略大小写、空格及连字符/撇号等特殊符号 */
+function normalizeSpell(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+/** 轻量音节切分（用于正确拼写展示 in·cen·tive） */
+function splitSpellSyllables(word: string): string {
+  const clean = word.trim();
+  if (!/^[a-zA-Z]{5,}$/.test(clean)) return clean;
+  const parts: string[] = [];
+  let rest = clean;
+  const vowels = /[aeiouy]/i;
+  while (rest.length > 3) {
+    const m = rest.match(/^([^aeiouy]*[aeiouy]+(?:[^aeiouy](?=[^aeiouy]))?)(.+)$/i);
+    if (!m || !vowels.test(m[2]) || m[2].length < 2) break;
+    parts.push(m[1]);
+    rest = m[2];
+  }
+  parts.push(rest);
+  return parts.length > 1 ? parts.join("·") : clean;
+}
+
+type DiffChar = { ch: string; state: "ok" | "wrong" | "extra" };
+
+/** 动态逐字母对比：匹配=青绿(ok)，替换错字=玫红(wrong)，溢出多打=橙黄(extra) */
+function diffSpelling(input: string, target: string): DiffChar[] {
+  const a = input.trim();
+  const normTarget = normalizeSpell(target);
+  const out: DiffChar[] = [];
+  let ti = 0;
+  for (let i = 0; i < a.length; i++) {
+    const ch = a[i];
+    if (!/[a-z0-9]/i.test(ch)) {
+      out.push({ ch, state: "ok" });
+      continue;
+    }
+    if (ti >= normTarget.length) {
+      out.push({ ch, state: "extra" });
+    } else if (ch.toLowerCase() === normTarget[ti]) {
+      out.push({ ch, state: "ok" });
+      ti++;
+    } else {
+      out.push({ ch, state: "wrong" });
+      ti++;
+    }
+  }
+  return out;
+}
+
+/** 第 3 次复习 / 新词追加巩固：听音默写（输入框在原单词位，动态错字高亮 + 敲键即清空重拼 + 回车提交） */
+function SpellCard({
+  item,
+  accent,
+  voice,
+  hintZh,
+  onDone,
+}: {
+  item: Item;
+  accent: "us" | "uk";
+  voice: "female" | "male";
+  hintZh: string;
+  onDone: (passed: boolean) => void;
+}) {
+  const vk = voiceKeyOf(accent, voice);
+  const target = item.display ?? item.spelling;
+  const [val, setVal] = useState("");
+  const [wrongDiff, setWrongDiff] = useState<DiffChar[] | null>(null);
+  const [solved, setSolved] = useState(false);
+  const [showHint, setShowHint] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const replay = useCallback(() => {
+    speakWord(item.spelling, vk);
+  }, [item.spelling, vk]);
+
+  useEffect(() => {
+    replay();
+    const t = setTimeout(() => inputRef.current?.focus(), 40);
+    return () => clearTimeout(t);
+  }, [replay]);
+
+  const submit = useCallback(() => {
+    if (solved) return;
+    const normIn = normalizeSpell(val);
+    const normTarget = normalizeSpell(target);
+    if (!normIn) {
+      replay();
+      inputRef.current?.focus();
+      return;
+    }
+    if (normIn === normTarget) {
+      setWrongDiff(null);
+      setSolved(true);
+      replay();
+      setTimeout(() => onDone(true), 240);
+    } else {
+      setWrongDiff(diffSpelling(val, target));
+      replay();
+      inputRef.current?.focus();
+    }
+  }, [solved, val, target, replay, onDone]);
+
+  const handleChange = (nextVal: string) => {
+    if (solved) return;
+    if (wrongDiff) {
+      // 展示错误状态时，只要用户再次输入，立即清空之前的错误词并隐藏正确答案，只保留新敲字符
+      const added = nextVal.length > val.length ? nextVal.slice(val.length) : "";
+      setWrongDiff(null);
+      setVal(added);
+      return;
+    }
+    setVal(nextVal);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submit();
+      return;
+    }
+    if (wrongDiff && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setWrongDiff(null);
+      setVal(e.key);
+      return;
+    }
+    if (wrongDiff && e.key === "Backspace") {
+      e.preventDefault();
+      setWrongDiff(null);
+      setVal("");
+    }
+  };
+
+  const ipa = item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "";
+  const formattedTarget = splitSpellSyllables(target);
+
+  return (
+    <div className="front" onClick={() => inputRef.current?.focus()}>
+      <div className="front-top spell-top">
+        <div className="spell-stage-row">
+          {solved ? (
+            <div className="spell-ok-word">{formattedTarget}</div>
+          ) : wrongDiff ? (
+            <div className="spell-diff-wrap">
+              <div className="spell-diff-attempt">
+                {wrongDiff.map((c, i) => (
+                  <span key={i} className={`spell-ch-${c.state}`}>{c.ch}</span>
+                ))}
+              </div>
+              <div className="spell-diff-answer">{formattedTarget}</div>
+            </div>
+          ) : null}
+          <input
+            ref={inputRef}
+            type="text"
+            className={"spell-input" + (wrongDiff || solved ? " spell-input-ghost" : "")}
+            value={val}
+            onChange={(e) => handleChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="输入拼写，回车确认"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+          />
+        </div>
+
+        <div className="bubei-ipa-row spell-meta-row">
+          <button
+            type="button"
+            className="bubei-ipa-btn"
+            onClick={(e) => { e.stopPropagation(); replay(); inputRef.current?.focus(); }}
+            aria-label="播放发音"
+          >
+            <span className="spk-ico"><IconSpeaker /></span>
+            {ipa && <span className="ipa">{ipa}</span>}
+          </button>
+          {hintZh && (
+            <button
+              type="button"
+              className={"spell-bulb-btn" + (showHint ? " on" : "")}
+              onClick={(e) => { e.stopPropagation(); setShowHint((v) => !v); inputRef.current?.focus(); }}
+              title={showHint ? "隐藏中文提示" : "显示中文提示"}
+              aria-label="中文释义提醒"
+            >
+              <IconTap />
+              <span>{showHint ? "隐藏释义" : "中文提示"}</span>
+            </button>
+          )}
+        </div>
+
+        {showHint && hintZh && (
+          <div className="spell-hint-zh">{hintZh}</div>
+        )}
+      </div>
+
+      <div className="spell-bottom-bar" onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className="spell-circle-btn"
+          aria-label="清空输入"
+          onClick={() => { setWrongDiff(null); setVal(""); inputRef.current?.focus(); }}
+        >✕</button>
+        <button
+          type="button"
+          className="spell-circle-btn primary"
+          aria-label="确认拼写"
+          onClick={submit}
+        >✓</button>
+      </div>
+    </div>
   );
 }
 

@@ -41,6 +41,8 @@ export const SettingsSchema = z.object({
   reviewGroupSize: z.number().int().min(5).max(60).default(20),
   /** 浏览器插件同步 Token */
   extToken: z.string().default(""),
+  /** 新词学完追加一轮听音默写 */
+  spellAfterLearn: z.boolean().default(false),
 });
 export type UserSettings = z.infer<typeof SettingsSchema>;
 
@@ -50,7 +52,7 @@ export async function defaultSettings(): Promise<UserSettings> {
     reviewLimit: await getConfigInt("study.default_review_limit"),
     order: "review-first", newOrder: "random", accent: "us", voice: "female", exSpeaker: "right",
     autoPlay: true, autoReadDetail: true, theme: "system", listMode: "both", aiProvider: "auto",
-    runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "",
+    runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "", spellAfterLearn: false,
   };
 }
 

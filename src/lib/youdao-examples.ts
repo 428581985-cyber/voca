@@ -16,7 +16,11 @@ const stripHtml = (s: string) =>
  * 按需从有道双语例句接口补齐缺失例句并永久写入 word_ai_deepseek，
  * 同一进程内对无结果的词只尝试一次，避免重复请求。
  */
-export async function fetchAndCacheExamples(wordId: string, spelling: string): Promise<ExamplePair[]> {
+export async function fetchAndCacheExamples(
+  wordId: string,
+  spelling: string,
+  opts?: { preferShort?: boolean; existing?: ExamplePair[] },
+): Promise<ExamplePair[]> {
   const key = spelling.toLowerCase();
   if (!wordId || attempted.has(key)) return [];
   attempted.add(key);
@@ -35,27 +39,32 @@ export async function fetchAndCacheExamples(wordId: string, spelling: string): P
       };
     };
     const pairs = json?.blng_sents_part?.["sentence-pair"] ?? [];
-    const examples: ExamplePair[] = [];
+    const candidates: ExamplePair[] = [];
     for (const p of pairs) {
       const en = stripHtml(p.sentence ?? "");
       const zh = stripHtml(p["sentence-translation"] ?? "");
-      if (en.length >= 8 && zh.length >= 2) {
-        examples.push({ en, zh });
-        if (examples.length >= 3) break;
+      if (en.length >= 12 && en.length <= (opts?.preferShort ? 85 : 140) && zh.length >= 2) {
+        candidates.push({ en, zh });
       }
     }
+    candidates.sort((a, b) => Math.abs(a.en.length - 52) - Math.abs(b.en.length - 52));
+    const examples = candidates.slice(0, 3);
     if (!examples.length) return [];
+
+    const merged = opts?.existing?.length
+      ? [...examples, ...opts.existing.filter((e) => !examples.some((x) => x.en.toLowerCase() === e.en.toLowerCase()))].slice(0, 4)
+      : examples;
 
     // 永久缓存进 word_ai_deepseek，以后直接读本地库零网络请求
     const existing = await prisma.wordAiDeepseek.findUnique({ where: { wordId }, select: { wordId: true } });
     if (existing) {
-      await prisma.wordAiDeepseek.update({ where: { wordId }, data: { examples } });
+      await prisma.wordAiDeepseek.update({ where: { wordId }, data: { examples: merged } });
     } else {
       await prisma.wordAiDeepseek.create({
-        data: { wordId, examples, source: "youdao-examples", generatedAt: new Date() },
+        data: { wordId, examples: merged, source: "youdao-examples", generatedAt: new Date() },
       });
     }
-    return examples;
+    return merged;
   } catch {
     return [];
   } finally {
