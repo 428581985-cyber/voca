@@ -163,6 +163,8 @@ function Study() {
   const inGroupSpell = spellQueue.length > 0;
   const pendingSummaryRef = useRef<{ nextPool: Item[]; nextDone: number; nextGoal: number } | null>(null);
   const masterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completedRef = useRef(false);
   const answerEnteredAtRef = useRef(0);
   const cur = inGroupSpell ? spellQueue[spellIdx] : (curId ? pool.find((x) => x.wordId === curId) : undefined);
   const curRef = useRef(cur);
@@ -250,21 +252,24 @@ function Study() {
 
       const cloudSnap = cloudSync?.sessions?.[sk] ?? null;
       const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
+      let localClearedAt = 0;
+      try { localClearedAt = Number(localStorage.getItem(`${sk}:clearedAt`) ?? 0); } catch { /* ignore */ }
+      const effectiveClearedAt = Math.max(cloudClearedAt, localClearedAt);
       const localAt = Number(localSnap?.updatedAt ?? 0);
       const cloudAt = Number(cloudSnap?.updatedAt ?? 0);
 
-      // 1. 若云端快照更新且有效（例如刚才在电脑背到 9/10，现在换手机打开），直接无缝接着背
-      if (isUsableSnap(cloudSnap) && cloudAt >= localAt && cloudAt >= cloudClearedAt) {
+      // 1. 若云端快照更新且有效（且晚于最近一次清空/跳过时间），直接无缝接着背
+      if (isUsableSnap(cloudSnap) && cloudAt >= localAt && cloudAt > effectiveClearedAt) {
         try { localStorage.setItem(sk, JSON.stringify(cloudSnap)); } catch { /* ignore */ }
         applySnap(cloudSnap);
         return;
       }
-      // 2. 若本地快照有效且没有被另一台设备的新完成记录覆盖
-      if (isUsableSnap(localSnap) && localAt >= cloudClearedAt) {
+      // 2. 若本地快照有效且晚于最近一次清空/跳过时间
+      if (isUsableSnap(localSnap) && localAt > effectiveClearedAt) {
         applySnap(localSnap);
         return;
       }
-      if (cloudClearedAt > localAt) {
+      if (effectiveClearedAt >= localAt) {
         try { localStorage.removeItem(sk); } catch { /* ignore */ }
       }
 
@@ -370,7 +375,7 @@ function Study() {
 
   // 实时保存本组断点进度：同步写 localStorage（0ms）+ 后台静默同步云端（电脑与手机无缝续背）
   useEffect(() => {
-    if (status !== "ready" || !pool.length || !curId || done >= total) return;
+    if (completedRef.current || status !== "ready" || !pool.length || !curId || done >= total || inGroupSpell) return;
     const sk = sessionKeyOf(mode, extra);
     const snapshot = {
       date: localToday(),
@@ -388,7 +393,10 @@ function Study() {
       localStorage.setItem(sk, JSON.stringify(snapshot));
     } catch { /* ignore */ }
     const payload = JSON.stringify({ key: sk, snapshot });
-    const timer = window.setTimeout(() => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null;
+      if (completedRef.current) return;
       fetch("/api/study/session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -396,8 +404,13 @@ function Study() {
         keepalive: true,
       }).catch(() => {});
     }, 350);
-    return () => window.clearTimeout(timer);
-  }, [status, pool, curId, step, done, total, mode, extra]);
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [status, pool, curId, step, done, total, mode, extra, inGroupSpell]);
 
   useEffect(() => onWordChanged((s) => { cache.current.delete(s); }), []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; stopSpeaking(); }; }, []);
@@ -534,6 +547,11 @@ function Study() {
   }, [screen, cur, fetchDetail, settings]);
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
+    completedRef.current = true;
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
     setDone(finalDone);
     setTotal(finalGoal);
     try {
@@ -543,6 +561,7 @@ function Study() {
         ? []
         : finalPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
       localStorage.removeItem(sk);
+      localStorage.setItem(`${sk}:clearedAt`, String(now));
       localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems, updatedAt: now }));
       fetch("/api/study/session", {
         method: "POST",
@@ -578,6 +597,23 @@ function Study() {
       if (mode !== "review" && settings.spellAfterLearn) {
         const toSpell = nextPool.filter((x) => x.graduated && !x.mastered);
         if (toSpell.length > 0) {
+          // 主组 10 词已全部毕业，立刻清掉上一组 9/10 断点快照，防止跳过或中途退出后下一组从第 9 个复活
+          if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+          }
+          try {
+            const now = Date.now();
+            const sk = sessionKeyOf(mode, extra);
+            localStorage.removeItem(sk);
+            localStorage.setItem(`${sk}:clearedAt`, String(now));
+            fetch("/api/study/session", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ key: sk, clear: true, clearedAt: now }),
+              keepalive: true,
+            }).catch(() => {});
+          } catch { /* ignore */ }
           pendingSummaryRef.current = { nextPool, nextDone, nextGoal };
           setPool(nextPool);
           setDone(nextDone);
@@ -959,6 +995,15 @@ function highlightZh(zh: string, keywords: string[]) {
   return zh;
 }
 
+function shuffleChoices<T>(arr: T[]): T[] {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 /** 题型 1 & 3：看英文选中文 / 听音辨义（1:1 复刻 translation / optimise 截图） */
 function ChoiceCard({
   item,
@@ -982,7 +1027,8 @@ function ChoiceCard({
   const [peekRect, setPeekRect] = useState<DOMRect | null>(null);
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const choices = item.choices ?? [];
+  // 每次出题都用 Fisher-Yates 重新洗牌，防止同一个词在多轮复习中固定在同一选项位置
+  const [choices] = useState(() => shuffleChoices(item.choices ?? []));
   const activeDots = item.kind === "new" ? item.stage : 2;
   const hasFailed = wrongIdx.length > 0;
 
