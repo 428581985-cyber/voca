@@ -163,6 +163,7 @@ function Study() {
   const inGroupSpell = spellQueue.length > 0;
   const pendingSummaryRef = useRef<{ nextPool: Item[]; nextDone: number; nextGoal: number } | null>(null);
   const masterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const answerEnteredAtRef = useRef(0);
   const cur = inGroupSpell ? spellQueue[spellIdx] : (curId ? pool.find((x) => x.wordId === curId) : undefined);
   const curRef = useRef(cur);
   curRef.current = cur;
@@ -511,6 +512,7 @@ function Study() {
     const forWord = cur.spelling;
     const rect = frontExRef.current?.getBoundingClientRect();
     setExFromTop(rect ? rect.top : null);
+    answerEnteredAtRef.current = Date.now();
     setAnswerOutcome(outcome);
     setScreen("answer");
     setDetailErr("");
@@ -765,8 +767,14 @@ function Study() {
       if (k === "r" && cur) { e.preventDefault(); speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice)); return; }
       if (e.key === "Delete" && cur && !busy) { e.preventDefault(); triggerMaster(); return; }
       if (screen === "answer" && !busy) {
-        if (e.key === " " || e.key === "Enter") { e.preventDefault(); confirmAnswer(answerOutcome); }
-        else if (k === "e" && answerOutcome !== "fail") { e.preventDefault(); setAnswerOutcome("fail"); }
+        if (e.key === " " || e.key === "Enter") {
+          if (e.repeat || Date.now() - answerEnteredAtRef.current < 180) return;
+          e.preventDefault();
+          confirmAnswer(answerOutcome);
+        } else if (k === "e" && answerOutcome !== "fail") {
+          e.preventDefault();
+          setAnswerOutcome("fail");
+        }
       }
     };
     document.addEventListener("keydown", onKey);
@@ -1520,7 +1528,13 @@ function SpellCard({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector(".modal-backdrop.open")) return;
-      if (e.code === "ShiftRight") {
+      if (e.code === "Tab" || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) setShowHint((v) => !v);
+        return;
+      }
+      if (e.key === "Shift" || e.code === "ShiftRight" || e.code === "ShiftLeft") {
         if (!e.repeat) {
           shiftRightDownRef.current = true;
           shiftRightUsedComboRef.current = false;
@@ -1536,11 +1550,14 @@ function SpellCard({
 
       if (e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter") {
         e.preventDefault();
-        submit();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (!e.repeat) submit();
         return;
       }
       if (e.key === "Backspace" || e.code === "Backspace") {
         e.preventDefault();
+        e.stopPropagation();
         if (wrongDiffRef.current) {
           setWrongDiff(null);
           setVal("");
@@ -1552,6 +1569,7 @@ function SpellCard({
       const ch = codeToChar(e);
       if (ch !== null) {
         e.preventDefault();
+        e.stopPropagation();
         if (wrongDiffRef.current) {
           setWrongDiff(null);
           setVal(ch);
@@ -1562,9 +1580,10 @@ function SpellCard({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "ShiftRight") {
+      if (e.key === "Shift" || e.code === "ShiftRight" || e.code === "ShiftLeft") {
         if (shiftRightDownRef.current && !shiftRightUsedComboRef.current) {
           e.preventDefault();
+          e.stopPropagation();
           setShowHint((v) => !v);
         }
         shiftRightDownRef.current = false;
@@ -1677,7 +1696,7 @@ function SpellCard({
               type="button"
               className={"spell-bulb-btn" + (showHint ? " on" : "")}
               onClick={(e) => { e.stopPropagation(); setShowHint((v) => !v); if (isTouch) inputRef.current?.focus(); }}
-              title={showHint ? "隐藏中文提示（右 Shift）" : "显示中文提示（右 Shift）"}
+              title={showHint ? "隐藏中文提示（Shift / Tab）" : "显示中文提示（Shift / Tab）"}
               aria-label="中文释义提醒"
             >
               <IconTap />
