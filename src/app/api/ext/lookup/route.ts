@@ -12,7 +12,25 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: EXT_CORS });
 }
 
-/** 浏览器插件查词接口：返回词义、音标、以及该词在 Voca 中的学习状态与是否已在生词本 */
+const EXAM_TAG_MAP: Array<[string, string]> = [
+  ["zk", "中考"],
+  ["gk", "高考"],
+  ["cet4", "四级"],
+  ["cet6", "六级"],
+  ["ky", "考研"],
+  ["toefl", "托福"],
+  ["ielts", "雅思"],
+  ["gre", "GRE"],
+];
+
+function parseExamTags(raw: string[] | string | null | undefined): string[] {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : raw.split(/\s+/);
+  const set = new Set(list.map((s) => s.trim().toLowerCase()).filter(Boolean));
+  return EXAM_TAG_MAP.filter(([k]) => set.has(k)).map(([, label]) => label);
+}
+
+/** 浏览器插件查词接口：返回词义、音标、考试等级标签、以及该词在 Voca 中的学习状态与是否已在生词本 */
 export async function GET(req: Request) {
   const user = await resolveExtUser(req);
   if (!user) return extJson({ error: "invalid_token" }, 401);
@@ -50,6 +68,7 @@ export async function GET(req: Request) {
       display: found.display,
       phonetic: v.phonetic,
       meanings: v.meanings.map((m) => ({ pos: m.pos, defs: m.senses.map((s) => s.zh) })),
+      tags: parseExamTags(found.tags),
       status: prog?.status ?? "new",
       inMyWords: !!inBook,
     });
@@ -59,7 +78,7 @@ export async function GET(req: Request) {
   const hit = cands.map((c) => [c, dict.get(c)] as const).find(([, d]) => d);
   const dictRow = hit ? hit[1]! : await fetchYoudaoDict(cands[0]);
   const sp = hit ? hit[0] : cands[0];
-  if (!dictRow) return extJson({ spelling: sp, display: null, phonetic: null, meanings: [], status: "new", inMyWords: false });
+  if (!dictRow) return extJson({ spelling: sp, display: null, phonetic: null, meanings: [], tags: [], status: "new", inMyWords: false });
 
   const v = wordView({ spelling: sp, ...dictRow }, null);
   return extJson({
@@ -67,6 +86,7 @@ export async function GET(req: Request) {
     display: dictRow.display,
     phonetic: v.phonetic,
     meanings: v.meanings.map((m) => ({ pos: m.pos, defs: m.senses.map((s) => s.zh) })),
+    tags: parseExamTags(dictRow.tags),
     status: "new",
     inMyWords: false,
   });
