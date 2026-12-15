@@ -61,8 +61,11 @@
   margin-bottom:10px;
 }
 .mywords-filters{
-  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   margin-bottom:12px;
+}
+.mywords-filter-group,.mywords-sort-group{
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap;
 }
 .myword-filter{
   height:26px;padding:0 10px;border-radius:999px;
@@ -99,16 +102,20 @@
 }
 .myword-row:hover{background:rgba(255,255,255,.03)}
 .myword-row:active{transform:scale(.99)}
-.myword-pie{
-  width:15px;height:15px;border-radius:50%;
-  border:1.5px solid var(--c);box-sizing:border-box;
-  flex:none;display:inline-block;
-  background:conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0);
+.myword-pie-svg{
+  width:16px;height:16px;flex:none;display:block;
 }
-.myword-pie.st-mastered{--c:#4db89c}
-.myword-pie.st-learning{--c:rgba(236,238,242,.55)}
-.myword-pie.st-new{--c:rgba(255,255,255,.22)}
-.myword-pie.st-none{--c:rgba(255,255,255,.12)}
+.myword-pie-svg .pie-ring{
+  fill:none;stroke:var(--c);stroke-width:1.6;
+}
+.myword-pie-svg .pie-arc{
+  fill:none;stroke:var(--c);stroke-width:8;
+  transform:rotate(-90deg);transform-origin:10px 10px;
+}
+.myword-pie-svg.st-mastered{--c:#4db89c}
+.myword-pie-svg.st-learning{--c:rgba(236,238,242,.58)}
+.myword-pie-svg.st-new{--c:rgba(255,255,255,.22)}
+.myword-pie-svg.st-none{--c:rgba(255,255,255,.12)}
 .myword-main{flex:1;min-width:0}
 .myword-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .myword-spelling{

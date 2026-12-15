@@ -462,6 +462,20 @@ body{overscroll-behavior:none}
 }
 .spell-input::placeholder{color:rgba(203,210,224,.26);font-size:24px;font-weight:400}
 .spell-input:focus{border-bottom-color:#4db89c}
+.spell-virtual-input{
+  width:100%;min-height:54px;
+  display:flex;align-items:center;flex-wrap:wrap;
+  border-bottom:2px solid rgba(77,184,156,.55);
+  color:#fff;font-size:44px;font-weight:700;letter-spacing:-.01em;line-height:1.18;
+  padding:0 0 6px;user-select:none;
+}
+.spell-placeholder{color:rgba(203,210,224,.28);font-size:22px;font-weight:400;margin-left:4px}
+.spell-caret{
+  display:inline-block;width:2.5px;height:40px;border-radius:2px;
+  background:#4db89c;margin-left:2px;
+  animation:spell-blink 1.05s steps(1,end) infinite;
+}
+@keyframes spell-blink{0%,55%{opacity:1}56%,100%{opacity:0}}
 .spell-input-ghost{
   position:absolute;inset:0;opacity:0;width:100%;height:100%;border:0;cursor:text;
 }

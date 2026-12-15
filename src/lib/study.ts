@@ -637,15 +637,22 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
       pickedIds = [];
     } else if (activeBookIds.length > 1) {
       // 多本在学词库（如「我的生词」+「四级词汇」）：按词库轮询平分推送，保证每本词库均匀出现
+      const bookTypes = await prisma.wordbook.findMany({ where: { id: { in: activeBookIds } }, select: { id: true, type: true } });
+      const customBookSet = new Set(bookTypes.filter((b) => b.type !== "builtin").map((b) => b.id));
       const perBookLists = await Promise.all(
         activeBookIds.map(async (bid) => {
+          const isCustom = customBookSet.has(bid);
           const rows = await prisma.wordbookWord.findMany({
             where: { wordbookId: bid, word: { progress: { none: { userId, scope, status: { in: ["learning", "mastered", "removed"] } } } } },
-            ...(settings.newOrder === "book" ? { orderBy: { sortOrder: "asc" as const }, take: need + doneToday.size + 30 } : {}),
+            ...(isCustom
+              ? { orderBy: { sortOrder: "desc" as const }, take: need + doneToday.size + 30 }
+              : settings.newOrder === "book"
+                ? { orderBy: { sortOrder: "asc" as const }, take: need + doneToday.size + 30 }
+                : {}),
             select: { wordId: true },
           });
           const ids = rows.map((r) => r.wordId).filter((id) => !doneToday.has(id));
-          return settings.newOrder === "random" ? shuffle(ids) : ids;
+          return isCustom ? ids : settings.newOrder === "random" ? shuffle(ids) : ids;
         }),
       );
       const pickedSet = new Set<string>();
@@ -668,7 +675,13 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
         round++;
       }
     } else if (settings.newOrder === "random") {
-      pickedIds = shuffle(remainRows.map((i) => i.wordId).filter((id) => !doneToday.has(id))).slice(0, need);
+      const singleBook = await prisma.wordbook.findUnique({ where: { id: activeBookIds[0] }, select: { type: true } });
+      if (singleBook && singleBook.type !== "builtin") {
+        const rows = await prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], orderBy: { sortOrder: "desc" }, take: need + doneToday.size + 50, select: { wordId: true } });
+        pickedIds = rows.map((i) => i.wordId).filter((id) => !doneToday.has(id)).slice(0, need);
+      } else {
+        pickedIds = shuffle(remainRows.map((i) => i.wordId).filter((id) => !doneToday.has(id))).slice(0, need);
+      }
     } else {
       const rows = await prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], orderBy: { sortOrder: "asc" }, take: need + doneToday.size + 50, select: { wordId: true } });
       pickedIds = rows.map((r) => r.wordId).filter((id) => !doneToday.has(id)).slice(0, need);

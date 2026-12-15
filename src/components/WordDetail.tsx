@@ -72,7 +72,7 @@ function splitSyllables(word: string): string[] {
   return parts.filter(Boolean);
 }
 
-export default function WordDetail({ detail, settings, onNoteChange, onReload, studyMode = false, exFromTop = null, dots, dotState = "normal", autoPlayingEx = false, fromListen = false }: { detail: Detail; settings: UserSettings; onNoteChange?: (note: string | null) => void; onReload?: () => Promise<unknown> | void; studyMode?: boolean; exFromTop?: number | null; dots?: number; dotState?: "normal" | "fail" | "master" | "review-pass"; autoPlayingEx?: boolean; fromListen?: boolean }) {
+export default function WordDetail({ detail, settings, onNoteChange, onReload, studyMode = false, exFromTop = null, dots, dotState = "normal", autoPlayingEx = false, fromListen = false }: { detail: Detail; settings: UserSettings; onNoteChange?: (note: string | null) => void; onReload?: () => Promise<unknown> | void; studyMode?: boolean; exFromTop?: number | null; dots?: number; dotState?: "normal" | "fail" | "master" | "review-pass" | "none"; autoPlayingEx?: boolean; fromListen?: boolean }) {
   const { toast } = useToast();
   const v = detail.view;
   const accent = settings.accent;
@@ -423,7 +423,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                   {detail.display ?? detail.spelling}
                 </span>
               )}
-              {dotState === "fail" ? (
+              {dotState === "none" ? null : dotState === "fail" ? (
                 <div className="bubei-done-dot-wrap">
                   <div className="bubei-dots" aria-hidden>
                     <i />

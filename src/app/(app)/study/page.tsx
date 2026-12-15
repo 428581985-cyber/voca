@@ -169,6 +169,10 @@ function Study() {
   const bookRef = useRef<string | null>(null);
   const refillingRef = useRef(false);
   const exhaustedRef = useRef(false);
+  useEffect(() => {
+    router.prefetch("/study/done");
+  }, [router]);
+
   useEffect(() => () => {
     stopSpeaking();
     if (masterTimerRef.current) clearTimeout(masterTimerRef.current);
@@ -895,7 +899,17 @@ function Study() {
                 settings={settings}
                 studyMode
                 dots={answerDots}
-                dotState={answerOutcome === "fail" ? "fail" : answerOutcome === "master" ? "master" : isFreshReviewPass ? "review-pass" : "normal"}
+                dotState={
+                  answerOutcome === "fail"
+                    ? "fail"
+                    : answerOutcome === "master"
+                      ? "master"
+                      : (inGroupSpell || task === "spell")
+                        ? "none"
+                        : isFreshReviewPass
+                          ? "review-pass"
+                          : "normal"
+                }
                 exFromTop={exFromTop}
                 autoPlayingEx={autoPlayingEx}
                 fromListen={task === "listen"}
@@ -1434,8 +1448,21 @@ function SpellCard({
   const [val, setVal] = useState("");
   const [wrongDiff, setWrongDiff] = useState<DiffChar[] | null>(null);
   const [showHint, setShowHint] = useState(false);
+  const [isTouch, setIsTouch] = useState(false);
   const hadErrorRef = useRef(false);
+  const valRef = useRef(val);
+  valRef.current = val;
+  const wrongDiffRef = useRef(wrongDiff);
+  wrongDiffRef.current = wrongDiff;
+  const shiftRightDownRef = useRef(false);
+  const shiftRightUsedComboRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setIsTouch(window.matchMedia("(pointer: coarse)").matches);
+    }
+  }, []);
 
   const replay = useCallback(() => {
     speakWord(item.spelling, vk);
@@ -1443,48 +1470,121 @@ function SpellCard({
 
   useEffect(() => {
     replay();
-    const t = setTimeout(() => inputRef.current?.focus(), 40);
-    return () => clearTimeout(t);
-  }, [replay]);
+    if (isTouch) {
+      const t = setTimeout(() => inputRef.current?.focus(), 40);
+      return () => clearTimeout(t);
+    }
+    // 桌面端故意不聚焦真实 input，彻底阻断搜狗/微软中文输入法弹出候选框
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }, [replay, isTouch]);
 
-  // 右 Shift 快捷显隐中文释义提示
-  useEffect(() => {
-    const onGlobalKey = (e: KeyboardEvent) => {
-      if (e.code === "ShiftRight" && !e.repeat) {
-        e.preventDefault();
-        setShowHint((v) => !v);
-      }
-    };
-    window.addEventListener("keydown", onGlobalKey);
-    return () => window.removeEventListener("keydown", onGlobalKey);
-  }, []);
-
-  const submit = useCallback(() => {
-    const normIn = normalizeSpell(val);
+  const submitValue = useCallback((rawVal: string) => {
+    const normIn = normalizeSpell(rawVal);
     const normTarget = normalizeSpell(target);
     if (!normIn) {
       replay();
-      inputRef.current?.focus();
+      if (isTouch) inputRef.current?.focus();
       return;
     }
     if (normIn === normTarget) {
       setWrongDiff(null);
-      // 拼对不变绿，直接平滑过渡进详情页（和初次学习动画一致）
       onDone(!hadErrorRef.current);
     } else {
       hadErrorRef.current = true;
-      setWrongDiff(diffSpelling(val, target));
+      setWrongDiff(diffSpelling(rawVal, target));
       replay();
-      inputRef.current?.focus();
+      if (isTouch) inputRef.current?.focus();
     }
-  }, [val, target, replay, onDone]);
+  }, [target, replay, isTouch, onDone]);
+
+  const submit = useCallback(() => submitValue(valRef.current), [submitValue]);
+
+  // 全局硬件键码监听：
+  // 1) 右 Shift 单击松开（keyup）稳定切换中文提示，兼容 Windows 输入法
+  // 2) 桌面端直接用物理 e.code (KeyA..KeyZ / Space / Minus / Quote / Backspace / Enter) 拼写，100% 免疫中文输入法
+  useEffect(() => {
+    const codeToChar = (e: KeyboardEvent): string | null => {
+      if (e.code.startsWith("Key") && e.code.length === 4) {
+        return e.code[3].toLowerCase();
+      }
+      if (e.code.startsWith("Digit") && e.code.length === 6) {
+        return e.code[5];
+      }
+      if (e.code === "Space") return " ";
+      if (e.code === "Minus") return "-";
+      if (e.code === "Quote") return "'";
+      return null;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector(".modal-backdrop.open")) return;
+      if (e.code === "ShiftRight") {
+        if (!e.repeat) {
+          shiftRightDownRef.current = true;
+          shiftRightUsedComboRef.current = false;
+        }
+        return;
+      }
+      if (shiftRightDownRef.current) {
+        shiftRightUsedComboRef.current = true;
+      }
+
+      if (isTouch) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter") {
+        e.preventDefault();
+        submit();
+        return;
+      }
+      if (e.key === "Backspace" || e.code === "Backspace") {
+        e.preventDefault();
+        if (wrongDiffRef.current) {
+          setWrongDiff(null);
+          setVal("");
+        } else {
+          setVal((prev) => prev.slice(0, -1));
+        }
+        return;
+      }
+      const ch = codeToChar(e);
+      if (ch !== null) {
+        e.preventDefault();
+        if (wrongDiffRef.current) {
+          setWrongDiff(null);
+          setVal(ch);
+        } else {
+          setVal((prev) => prev + ch);
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "ShiftRight") {
+        if (shiftRightDownRef.current && !shiftRightUsedComboRef.current) {
+          e.preventDefault();
+          setShowHint((v) => !v);
+        }
+        shiftRightDownRef.current = false;
+        shiftRightUsedComboRef.current = false;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp, true);
+    };
+  }, [isTouch, submit]);
 
   const sanitizeAscii = (s: string) => s.replace(/[^a-zA-Z0-9\s'-]/g, "");
 
   const handleChange = (nextRaw: string) => {
     const nextVal = sanitizeAscii(nextRaw);
     if (wrongDiff) {
-      // 展示错误状态时，只要用户再次输入，立即清空之前的错误词并隐藏正确答案，只保留新敲字符
       const added = nextVal.length > val.length ? nextVal.slice(val.length) : "";
       setWrongDiff(null);
       setVal(added);
@@ -1493,7 +1593,7 @@ function SpellCard({
     setVal(nextVal);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
       submit();
@@ -1516,7 +1616,7 @@ function SpellCard({
   const formattedTarget = splitSpellSyllables(target);
 
   return (
-    <div className="front" onClick={() => inputRef.current?.focus()}>
+    <div className="front" onClick={() => { if (isTouch) inputRef.current?.focus(); }}>
       <div className="front-top spell-top">
         <div className="spell-stage-row">
           {wrongDiff ? (
@@ -1528,29 +1628,45 @@ function SpellCard({
               </div>
               <div className="spell-diff-answer">{formattedTarget}</div>
             </div>
+          ) : !isTouch ? (
+            <div className="spell-virtual-input">
+              {val ? (
+                <>
+                  <span>{val}</span>
+                  <span className="spell-caret" aria-hidden />
+                </>
+              ) : (
+                <>
+                  <span className="spell-caret" aria-hidden />
+                  <span className="spell-placeholder">直接敲键盘拼写，回车确认</span>
+                </>
+              )}
+            </div>
           ) : null}
-          <input
-            ref={inputRef}
-            type="email"
-            inputMode="email"
-            lang="en"
-            className={"spell-input" + (wrongDiff ? " spell-input-ghost" : "")}
-            value={val}
-            onChange={(e) => handleChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="输入拼写，回车确认"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-          />
+          {isTouch && (
+            <input
+              ref={inputRef}
+              type="email"
+              inputMode="email"
+              lang="en"
+              className={"spell-input" + (wrongDiff ? " spell-input-ghost" : "")}
+              value={val}
+              onChange={(e) => handleChange(e.target.value)}
+              onKeyDown={handleInputKeyDown}
+              placeholder="输入拼写，回车确认"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          )}
         </div>
 
         <div className="bubei-ipa-row spell-meta-row">
           <button
             type="button"
             className="spell-ipa-btn"
-            onClick={(e) => { e.stopPropagation(); replay(); inputRef.current?.focus(); }}
+            onClick={(e) => { e.stopPropagation(); replay(); if (isTouch) inputRef.current?.focus(); }}
             aria-label="播放发音"
           >
             <span className="spk-ico"><IconSpeaker /></span>
@@ -1560,7 +1676,7 @@ function SpellCard({
             <button
               type="button"
               className={"spell-bulb-btn" + (showHint ? " on" : "")}
-              onClick={(e) => { e.stopPropagation(); setShowHint((v) => !v); inputRef.current?.focus(); }}
+              onClick={(e) => { e.stopPropagation(); setShowHint((v) => !v); if (isTouch) inputRef.current?.focus(); }}
               title={showHint ? "隐藏中文提示（右 Shift）" : "显示中文提示（右 Shift）"}
               aria-label="中文释义提醒"
             >
@@ -1580,7 +1696,7 @@ function SpellCard({
           type="button"
           className="spell-circle-btn"
           aria-label="清空输入"
-          onClick={() => { setWrongDiff(null); setVal(""); inputRef.current?.focus(); }}
+          onClick={() => { setWrongDiff(null); setVal(""); if (isTouch) inputRef.current?.focus(); }}
         >✕</button>
         <button
           type="button"

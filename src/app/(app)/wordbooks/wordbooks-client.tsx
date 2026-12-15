@@ -59,6 +59,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const [myIsCurrent, setMyIsCurrent] = useState(cachedMy?.isCurrent ?? false);
   const [quickInput, setQuickInput] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | WordSource>("all");
+  const [sortBy, setSortBy] = useState<"newest" | "mastery" | "alpha">("newest");
   const [adding, setAdding] = useState(false);
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
@@ -89,7 +90,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   }, [loadMyWords]);
 
   const activeBooks = (books ?? []).filter((b) => b.isCurrent);
-  const builtin = (books ?? []).filter((b) => b.type === "builtin");
+  const builtin = (books ?? []).filter((b) => b.type === "builtin" && !b.name.startsWith("海外生活"));
 
   useEffect(() => {
     if (!books || !me || picked.current) return;
@@ -169,12 +170,19 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const filteredMyWords = useMemo(() => {
     if (!myWords) return [];
     const q = quickInput.trim().toLowerCase();
-    return myWords.filter((w) => {
+    const list = myWords.filter((w) => {
       if (sourceFilter !== "all" && w.source !== sourceFilter) return false;
       if (!q) return true;
       return w.spelling.toLowerCase().includes(q) || w.def.includes(q);
     });
-  }, [myWords, quickInput, sourceFilter]);
+    if (sortBy === "mastery") {
+      return [...list].sort((a, b) => b.pie - a.pie);
+    }
+    if (sortBy === "alpha") {
+      return [...list].sort((a, b) => a.spelling.localeCompare(b.spelling));
+    }
+    return list;
+  }, [myWords, quickInput, sourceFilter, sortBy]);
 
   const vk = voiceKeyOf(settings.accent, settings.voice);
 
@@ -270,16 +278,30 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                 </div>
 
                 <div className="mywords-filters">
-                  {(["all", "ext", "web", "mobile", "import"] as const).map((k) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={"myword-filter" + (sourceFilter === k ? " on" : "")}
-                      onClick={() => setSourceFilter(k)}
-                    >
-                      {k === "all" ? "全部" : SOURCE_LABEL[k]}
-                    </button>
-                  ))}
+                  <div className="mywords-filter-group">
+                    {(["all", "ext", "web", "mobile", "import"] as const).map((k) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={"myword-filter" + (sourceFilter === k ? " on" : "")}
+                        onClick={() => setSourceFilter(k)}
+                      >
+                        {k === "all" ? "全部" : SOURCE_LABEL[k]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mywords-sort-group">
+                    {([["newest", "最新"], ["mastery", "掌握度"], ["alpha", "A-Z"]] as const).map(([k, label]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={"myword-filter" + (sortBy === k ? " on" : "")}
+                        onClick={() => setSortBy(k)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 {myWords === null ? (
@@ -296,11 +318,18 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                         }}
                         onClick={() => router.push(`/word/${encodeURIComponent(w.spelling)}`)}
                       >
-                        <span
-                          className={`myword-pie st-${w.status}`}
-                          style={{ ["--p" as string]: w.pie }}
-                          aria-hidden
-                        />
+                        <svg className={`myword-pie-svg st-${w.status}`} viewBox="0 0 20 20" aria-hidden>
+                          <circle className="pie-ring" cx="10" cy="10" r="8" />
+                          {w.pie > 0 && (
+                            <circle
+                              className="pie-arc"
+                              cx="10"
+                              cy="10"
+                              r="4"
+                              strokeDasharray={`${(Math.min(100, w.pie) / 100) * 25.133} 25.133`}
+                            />
+                          )}
+                        </svg>
                         <div className="myword-main">
                           <div className="myword-head">
                             <span className="myword-spelling">{w.display ?? w.spelling}</span>
@@ -327,7 +356,6 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                         <div className="myword-ops" onClick={(e) => e.stopPropagation()}>
                           <span className="myword-src">{SOURCE_LABEL[w.source] ?? "导入"}</span>
                           {w.status === "mastered" && <span className="myword-st mastered">已掌握</span>}
-                          {w.status === "learning" && <span className="myword-st">学习中</span>}
                           <button
                             type="button"
                             className="myword-del"
