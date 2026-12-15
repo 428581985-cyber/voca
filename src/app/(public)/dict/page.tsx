@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { loadPublicBooks } from "@/lib/public-dict";
 
-export const revalidate = 86400;
+export const dynamic = "force-dynamic";
 
 const fmt = (n: number) => n.toLocaleString("zh-CN");
 
