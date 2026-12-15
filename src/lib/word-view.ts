@@ -181,17 +181,24 @@ export function wordView(dict: DictPart & { spelling?: string }, ai: AiInput | n
   const firstCleanCore = cleanMeanings[0]?.senses.slice(0, 3).map((s) => s.zh).join("；") || null;
   // 库里已有的资料里不少把本词列进了易混词 / 词族（填充时才开始滤），展示时再滤一遍
   const others = <T extends { w: string }>(list: T[] | null) => otherWords(list ?? [], dict.spelling ?? "");
-  // 优先展示简洁自然、1~2 行可读完的例句（把过长的真题长难句排到后面）
+  // 优先展示简洁自然、确实包含目标词（或词干）、1~2 行可读完的例句
   const rawExamples = parseAi(AiExamplesSchema, a.examples) ?? [];
+  const spLower = (dict.spelling ?? "").trim().toLowerCase();
+  const spStem = spLower.includes(" ") ? spLower.split(/\s+/)[0] : spLower.slice(0, Math.min(spLower.length, 4));
+  const spRe = spStem.length >= 3 ? new RegExp(`\\b${spStem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i") : null;
   const exScore = (en: string) => {
     const len = en.trim().length;
-    if (len >= 28 && len <= 92) return Math.abs(len - 58);
-    if (len < 28) return 100 + (28 - len);
-    return 120 + (len - 92);
+    const matchPenalty = spRe && !spRe.test(en) ? 500 : 0;
+    if (len >= 28 && len <= 92) return matchPenalty + Math.abs(len - 58);
+    if (len < 28) return matchPenalty + 100 + (28 - len);
+    return matchPenalty + 120 + (len - 92);
   };
-  const sortedExamples = rawExamples.length > 1
-    ? [...rawExamples].sort((x, y) => exScore(x.en) - exScore(y.en))
+  const filteredExamples = spRe && rawExamples.some((e) => spRe.test(e.en))
+    ? rawExamples.filter((e) => spRe.test(e.en))
     : rawExamples;
+  const sortedExamples = filteredExamples.length > 1
+    ? [...filteredExamples].sort((x, y) => exScore(x.en) - exScore(y.en))
+    : filteredExamples;
   const view: WordView = {
     provider: null,
     phonetic,

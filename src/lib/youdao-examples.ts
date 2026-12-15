@@ -40,10 +40,13 @@ export async function fetchAndCacheExamples(
     };
     const pairs = json?.blng_sents_part?.["sentence-pair"] ?? [];
     const candidates: ExamplePair[] = [];
+    const stem = key.includes(" ") ? key.split(/\s+/)[0] : key.slice(0, Math.min(key.length, 4));
+    const stemRe = stem.length >= 3 ? new RegExp(`\\b${stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i") : null;
     for (const p of pairs) {
       const en = stripHtml(p.sentence ?? "");
       const zh = stripHtml(p["sentence-translation"] ?? "");
       if (en.length >= 12 && en.length <= (opts?.preferShort ? 85 : 140) && zh.length >= 2) {
+        if (stemRe && !stemRe.test(en)) continue;
         candidates.push({ en, zh });
       }
     }

@@ -481,6 +481,35 @@ body{overscroll-behavior:none}
 .spell-ch-wrong{color:#e05263}
 .spell-ch-extra{color:#e69c45}
 .spell-meta-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.spell-ipa-btn{
+  display:inline-flex;align-items:center;gap:8px;
+  border:0;background:transparent;padding:2px 0;
+  color:var(--muted);font-size:15px;cursor:pointer;transition:color .15s;
+}
+.spell-ipa-btn:hover{color:var(--text)}
+.spell-dots-bar{
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  flex:1;padding:0 12px;
+}
+.spell-dot{
+  position:relative;width:7px;height:7px;border-radius:50%;
+  background:rgba(255,255,255,.22);
+  transition:background .22s ease,transform .22s ease,box-shadow .22s ease;
+}
+.spell-dot.done{background:#4db89c}
+.spell-dot.cur{
+  transform:scale(1.35);
+  box-shadow:0 0 0 3px rgba(236,238,242,.24);
+  background:rgba(236,238,242,.88);
+}
+.spell-dot.done.cur{
+  background:#4db89c;
+  box-shadow:0 0 0 3px rgba(77,184,156,.32);
+}
+.spell-dot.cur::after{
+  content:"";position:absolute;left:50%;bottom:-7px;transform:translateX(-50%);
+  width:10px;height:2px;border-radius:2px;background:rgba(236,238,242,.7);
+}
 .spell-bulb-btn{
   display:inline-flex;align-items:center;gap:5px;
   border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.04);

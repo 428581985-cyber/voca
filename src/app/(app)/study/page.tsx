@@ -155,9 +155,11 @@ function Study() {
   const [myWordIds, setMyWordIds] = useState<Set<string>>(() => new Set());
   const [starPop, setStarPop] = useState(false);
   const [masterFlash, setMasterFlash] = useState(false);
-  // 本组新词全部学完后的「整组听音拼写巩固」队列
+  // 本组新词全部学完后的「整组听音拼写巩固」队列（必须全部一次拼对才结束，错词自动进下一轮循环）
   const [spellQueue, setSpellQueue] = useState<Item[]>([]);
+  const [spellPassed, setSpellPassed] = useState<boolean[]>([]);
   const [spellIdx, setSpellIdx] = useState(0);
+  const [spellRound, setSpellRound] = useState(0);
   const inGroupSpell = spellQueue.length > 0;
   const pendingSummaryRef = useRef<{ nextPool: Item[]; nextDone: number; nextGoal: number } | null>(null);
   const masterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -575,7 +577,9 @@ function Study() {
           setDone(nextDone);
           setTotal(nextGoal);
           setSpellQueue(toSpell);
+          setSpellPassed(toSpell.map(() => false));
           setSpellIdx(0);
+          setSpellRound(0);
           setDetail(null);
           setDetailErr("");
           setScreen("front");
@@ -608,21 +612,39 @@ function Study() {
       masterTimerRef.current = null;
     }
 
-    // 整组拼写巩固阶段的答案页确认：直接切下一个待拼词或进入小结页
+    // 整组拼写巩固阶段的答案页确认：只有「一次拼对且未点记错了」才变绿；否则保留灰点进入下一轮循环
     if (inGroupSpell) {
       stopSpeaking();
       setAutoPlayingEx(false);
+      const nextPassed = [...spellPassed];
       if (action === "master") {
         void submitServerRate(cur, "master");
         counts.current.masterN++;
         recordSummary(cur, detail, -1, true, true);
         setMyWordIds((prev) => { if (!prev.has(cur.wordId)) return prev; const n = new Set(prev); n.delete(cur.wordId); return n; });
+        nextPassed[spellIdx] = true;
+      } else if (action === "pass") {
+        nextPassed[spellIdx] = true;
       }
-      if (spellIdx + 1 >= spellQueue.length) {
+      setSpellPassed(nextPassed);
+
+      // 寻找本轮后续未通过的词；若本轮扫完还有灰点，自动折返开头开启下一轮循环
+      let nextIdx = -1;
+      for (let i = spellIdx + 1; i < nextPassed.length; i++) {
+        if (!nextPassed[i]) { nextIdx = i; break; }
+      }
+      if (nextIdx === -1) {
+        for (let i = 0; i <= spellIdx; i++) {
+          if (!nextPassed[i]) { nextIdx = i; break; }
+        }
+        if (nextIdx !== -1) setSpellRound((r) => r + 1);
+      }
+
+      if (nextIdx === -1) {
         const pending = pendingSummaryRef.current;
         goSummary(pending?.nextPool ?? pool, pending?.nextDone ?? done, pending?.nextGoal ?? total);
       } else {
-        setSpellIdx(spellIdx + 1);
+        setSpellIdx(nextIdx);
         setDetail(null);
         setDetailErr("");
         setScreen("front");
@@ -684,7 +706,7 @@ function Study() {
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
-  }, [screen, cur, busy, inGroupSpell, spellIdx, spellQueue.length, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
+  }, [screen, cur, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
 
   /** 顶栏星标：一键切换加入/移出「我的生词」 */
   const toggleStar = useCallback(() => {
@@ -767,8 +789,22 @@ function Study() {
       <div className="study-top">
         <Link className="bubei-back-count" href="/home" aria-label="退出学习" title="返回首页">
           <span className="bubei-back-arrow">‹</span>
-          <span className="count">{inGroupSpell ? `拼写 ${spellIdx + 1}/${spellQueue.length}` : `${done}/${total}`}</span>
+          {!inGroupSpell && <span className="count">{done}/{total}</span>}
         </Link>
+        {inGroupSpell && (
+          <div className="spell-dots-bar" aria-label={`拼写进度 ${spellPassed.filter(Boolean).length}/${spellQueue.length}`}>
+            {spellQueue.map((it, i) => (
+              <span
+                key={it.wordId}
+                className={
+                  "spell-dot" +
+                  (spellPassed[i] ? " done" : "") +
+                  (i === spellIdx ? " cur" : "")
+                }
+              />
+            ))}
+          </div>
+        )}
         <div className="study-top-actions">
           {inGroupSpell && (
             <button
@@ -806,12 +842,12 @@ function Study() {
       {screen === "front" ? (
         task === "spell" ? (
           <SpellCard
-            key={`${cur.wordId}-${cur.stage}-${step}`}
+            key={`${cur.wordId}-${cur.stage}-${step}-${spellIdx}-${spellRound}`}
             item={cur}
             accent={settings.accent}
             voice={settings.voice}
             hintZh={frontHintZh}
-            onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+            onDone={(firstTryPass) => showAnswer(firstTryPass ? "pass" : "fail")}
           />
         ) : task === "blind" ? (
           <BlindListenCard
@@ -1374,7 +1410,12 @@ function diffSpelling(input: string, target: string): DiffChar[] {
   return out;
 }
 
-/** 第 3 次复习 / 新词追加巩固：听音默写（输入框在原单词位，动态错字高亮 + 敲键即清空重拼 + 回车提交） */
+/** 第 3 次复习 / 新词整组拼写巩固：
+ * - 输入框直接放在原单词位，`type="email"` + `inputMode="email"` + ASCII 清洗免疫中英文输入法
+ * - 右 Shift 快捷显隐中文提示；去掉音标灰底；回车提交
+ * - 拼错时按字母分层高亮（对=青绿、错=玫红、多余=橙黄）并在旁显示正确拼写，再次敲键立即清空重拼
+ * - 拼对不变绿，直接平滑过渡到详情页（且仅首次一次拼对算通过，否则留在下一轮循环）
+ */
 function SpellCard({
   item,
   accent,
@@ -1386,14 +1427,14 @@ function SpellCard({
   accent: "us" | "uk";
   voice: "female" | "male";
   hintZh: string;
-  onDone: (passed: boolean) => void;
+  onDone: (firstTryPass: boolean) => void;
 }) {
   const vk = voiceKeyOf(accent, voice);
   const target = item.display ?? item.spelling;
   const [val, setVal] = useState("");
   const [wrongDiff, setWrongDiff] = useState<DiffChar[] | null>(null);
-  const [solved, setSolved] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const hadErrorRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const replay = useCallback(() => {
@@ -1406,8 +1447,19 @@ function SpellCard({
     return () => clearTimeout(t);
   }, [replay]);
 
+  // 右 Shift 快捷显隐中文释义提示
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.code === "ShiftRight" && !e.repeat) {
+        e.preventDefault();
+        setShowHint((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
   const submit = useCallback(() => {
-    if (solved) return;
     const normIn = normalizeSpell(val);
     const normTarget = normalizeSpell(target);
     if (!normIn) {
@@ -1417,18 +1469,20 @@ function SpellCard({
     }
     if (normIn === normTarget) {
       setWrongDiff(null);
-      setSolved(true);
-      replay();
-      setTimeout(() => onDone(true), 240);
+      // 拼对不变绿，直接平滑过渡进详情页（和初次学习动画一致）
+      onDone(!hadErrorRef.current);
     } else {
+      hadErrorRef.current = true;
       setWrongDiff(diffSpelling(val, target));
       replay();
       inputRef.current?.focus();
     }
-  }, [solved, val, target, replay, onDone]);
+  }, [val, target, replay, onDone]);
 
-  const handleChange = (nextVal: string) => {
-    if (solved) return;
+  const sanitizeAscii = (s: string) => s.replace(/[^a-zA-Z0-9\s'-]/g, "");
+
+  const handleChange = (nextRaw: string) => {
+    const nextVal = sanitizeAscii(nextRaw);
     if (wrongDiff) {
       // 展示错误状态时，只要用户再次输入，立即清空之前的错误词并隐藏正确答案，只保留新敲字符
       const added = nextVal.length > val.length ? nextVal.slice(val.length) : "";
@@ -1445,7 +1499,7 @@ function SpellCard({
       submit();
       return;
     }
-    if (wrongDiff && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (wrongDiff && /^[a-zA-Z0-9\s'-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       setWrongDiff(null);
       setVal(e.key);
@@ -1465,9 +1519,7 @@ function SpellCard({
     <div className="front" onClick={() => inputRef.current?.focus()}>
       <div className="front-top spell-top">
         <div className="spell-stage-row">
-          {solved ? (
-            <div className="spell-ok-word">{formattedTarget}</div>
-          ) : wrongDiff ? (
+          {wrongDiff ? (
             <div className="spell-diff-wrap">
               <div className="spell-diff-attempt">
                 {wrongDiff.map((c, i) => (
@@ -1479,15 +1531,17 @@ function SpellCard({
           ) : null}
           <input
             ref={inputRef}
-            type="text"
-            className={"spell-input" + (wrongDiff || solved ? " spell-input-ghost" : "")}
+            type="email"
+            inputMode="email"
+            lang="en"
+            className={"spell-input" + (wrongDiff ? " spell-input-ghost" : "")}
             value={val}
             onChange={(e) => handleChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="输入拼写，回车确认"
             autoComplete="off"
             autoCorrect="off"
-            autoCapitalize="off"
+            autoCapitalize="none"
             spellCheck={false}
           />
         </div>
@@ -1495,7 +1549,7 @@ function SpellCard({
         <div className="bubei-ipa-row spell-meta-row">
           <button
             type="button"
-            className="bubei-ipa-btn"
+            className="spell-ipa-btn"
             onClick={(e) => { e.stopPropagation(); replay(); inputRef.current?.focus(); }}
             aria-label="播放发音"
           >
@@ -1507,7 +1561,7 @@ function SpellCard({
               type="button"
               className={"spell-bulb-btn" + (showHint ? " on" : "")}
               onClick={(e) => { e.stopPropagation(); setShowHint((v) => !v); inputRef.current?.focus(); }}
-              title={showHint ? "隐藏中文提示" : "显示中文提示"}
+              title={showHint ? "隐藏中文提示（右 Shift）" : "显示中文提示（右 Shift）"}
               aria-label="中文释义提醒"
             >
               <IconTap />
