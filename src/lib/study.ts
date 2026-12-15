@@ -236,12 +236,19 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
   if (view.examples.length === 0 && row && "examples" in row && Array.isArray(row.examples) && row.examples.length > 0) {
     view.examples = (row.examples as Array<{ en: string; zh: string }>).filter((e) => e?.en && e?.zh);
   }
+  const spLower = word.spelling.trim().toLowerCase();
+  const spStem = spLower.includes(" ") ? spLower.split(/\s+/)[0] : spLower.slice(0, Math.min(spLower.length, 4));
+  const spRe = spStem.length >= 3 ? new RegExp(`\\b${spStem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i") : null;
+  const hasStemMatch = !spRe || view.examples.some((e) => spRe.test(e.en));
   if (view.examples.length === 0 && word.id) {
     const fetched = await fetchAndCacheExamples(word.id, word.spelling, { preferShort: true });
     if (fetched.length) view.examples = fetched;
-  } else if (word.id && view.examples.length > 0 && view.examples.every((e) => e.en.trim().length > 95)) {
-    // 现有例句全是长难句时，按需补抓一条 ≤ 85 字符的简洁双语短句并回写缓存
-    const fetched = await fetchAndCacheExamples(word.id, word.spelling, { preferShort: true, existing: view.examples });
+  } else if (word.id && (!hasStemMatch || view.examples.every((e) => e.en.trim().length > 95))) {
+    // 现有例句全是不含本词词干的同形乌龙句（如 grind→ground）或全是超长难句时，自动重抓干净短句并覆盖缓存
+    const fetched = await fetchAndCacheExamples(word.id, word.spelling, {
+      preferShort: true,
+      existing: hasStemMatch ? view.examples : undefined,
+    });
     if (fetched.length) view.examples = fetched;
   }
   if (!view.phonetic && word.id) {
