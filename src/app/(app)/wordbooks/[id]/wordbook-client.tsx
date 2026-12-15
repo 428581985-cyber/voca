@@ -25,8 +25,8 @@ type Book = { id: string; name: string; type: "builtin" | "import" | "custom"; w
 type ListResp = { rows: ListRow[]; total: number; counts: Record<string, number>; nextCursor: number | null; isCurrent: boolean; ownProgress: boolean };
 const TYPE_TAG: Record<Book["type"], [string, string]> = { builtin: ["tag-builtin", "内置"], import: ["tag-import", "导入"], custom: ["tag-custom", "自建"] };
 /** 状态筛选：按钮上带该状态的饼图样式（空心 / 半填充 / 实心），就是列表的图例 */
-const FILTERS: Array<[string, string, string | null, number]> = [["all", "全部", null, 0], ["new", "未开始", "st-new", 0], ["learning", "学习中", "st-learning", 50], ["mastered", "已掌握", "st-mastered", 100], ["none", "未加入", "st-none", 0]];
-const SORT_OPTIONS = [{ value: "order", label: "按添加顺序" }, { value: "alpha", label: "按字母" }, { value: "freq", label: "按词频" }, { value: "due", label: "按下次复习时间" }, { value: "random", label: "随机" }];
+const FILTERS: Array<[string, string, string | null, number]> = [["all", "全部", null, 0], ["leech", "顽固", "st-leech", 50], ["new", "未开始", "st-new", 0], ["learning", "学习中", "st-learning", 50], ["mastered", "已掌握", "st-mastered", 100], ["none", "未加入", "st-none", 0]];
+const SORT_OPTIONS = [{ value: "order", label: "按添加顺序" }, { value: "difficulty", label: "按难度" }, { value: "alpha", label: "按字母" }, { value: "freq", label: "按词频" }, { value: "due", label: "按下次复习时间" }, { value: "random", label: "随机" }];
 /** 随机排序的种子编码在排序值里（random:<种子>）：翻页、书签还原都要按同一种子才不会错位；
  *  每次选「随机」都换一个种子，也就是重新洗一次牌 */
 const newRandomSort = () => `random:${Math.random().toString(36).slice(2, 10)}`;
@@ -556,7 +556,7 @@ export default function WordbookClient({ initialBook, initialBookmark, initialEr
             <span>{label}</span><span className="cnt">{k === "all" ? (data?.counts.all ?? "") : (data?.counts[k] ?? "")}</span></button>))}</div>
           <div className="tools">
             <div className="search"><IconSearch /><input className="input" placeholder="搜索单词或释义" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-            <Dropdown block ariaLabel="排序" value={sortKey(sort)} onChange={(v) => setSort(withDir(v, isDesc(sort)))} options={SORT_OPTIONS} />
+            <Dropdown block ariaLabel="排序" value={sortKey(sort)} onChange={(v) => setSort(withDir(v, v === "difficulty" ? true : isDesc(sort)))} options={SORT_OPTIONS} />
             <button type="button" className={"dir-btn" + (isDesc(sort) ? " desc" : "")} disabled={isRandom(sort)}
               title={isRandom(sort) ? "随机排序没有正倒序" : isDesc(sort) ? "当前倒序，点击改正序" : "当前正序，点击改倒序"}
               aria-label={isDesc(sort) ? "当前倒序，点击改正序" : "当前正序，点击改倒序"} aria-pressed={isDesc(sort)}
@@ -780,6 +780,11 @@ function DragRow({ row, opts, mode, vk, selectMode, checked, bookmarked, flash, 
         {/* 行尾区域：释义右侧的空白 + 到期日 + 箭头，撑满行高。遮罩模式下进详情靠这一整块，不只是箭头那 44px；
             左缘一道小竖线（CSS）标出与「单词 + 释义」的分界，鼠标悬上去在箭头旁显示提示 */}
         <div className="tail" ref={tailRef}>
+          {row.difficulty != null && (
+            <span className={"diff-pill" + (row.isLeech ? " leech" : "")} title={`个人难度 ${row.difficulty.toFixed(1)}`}>
+              {row.isLeech ? `顽固 ${row.difficulty.toFixed(1)}` : `${row.difficulty.toFixed(1)}`}
+            </span>
+          )}
           {row.due && row.status === "learning" && <span className="due">复习 {row.due}</span>}
           {masked && <span className="tip" aria-hidden>点击查看详情</span>}
           {/* 多选时勾选圈放在行尾，顶替进入详情的箭头；箭头不自己接点击（键盘上按 Enter 触发的 click 会冒泡到整行、落点在 .tail 里，同样进详情） */}

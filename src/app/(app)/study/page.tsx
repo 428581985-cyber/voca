@@ -155,6 +155,8 @@ function Study() {
   const [myWordIds, setMyWordIds] = useState<Set<string>>(() => new Set());
   const [starPop, setStarPop] = useState(false);
   const [masterFlash, setMasterFlash] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [undoPop, setUndoPop] = useState(false);
   // 本组新词全部学完后的「整组听音拼写巩固」队列（必须全部一次拼对才结束，错词自动进下一轮循环）
   const [spellQueue, setSpellQueue] = useState<Item[]>([]);
   const [spellPassed, setSpellPassed] = useState<boolean[]>([]);
@@ -166,6 +168,19 @@ function Study() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completedRef = useRef(false);
   const answerEnteredAtRef = useRef(0);
+  const undoSnapRef = useRef<{
+    pool: Item[];
+    curId: string | null;
+    step: number;
+    done: number;
+    total: number;
+    prevWord: Item;
+    prevDetail: Detail | null;
+    prevOutcome: AnswerOutcome;
+    prevCounts: typeof counts.current;
+    prevSummary: typeof summaryRef.current;
+    hadServerSubmit: boolean;
+  } | null>(null);
   const cur = inGroupSpell ? spellQueue[spellIdx] : (curId ? pool.find((x) => x.wordId === curId) : undefined);
   const curRef = useRef(cur);
   curRef.current = cur;
@@ -695,6 +710,26 @@ function Study() {
       return;
     }
 
+    // 常规模式切下一词前，保存一步撤回快照（支持顶栏 ↩ / Alt+空格 / 手机右滑秒退回上一词详情页）
+    const willSubmitServer =
+      action === "master" ||
+      ((cur.kind === "new" || !!cur.lapsed) && action === "pass" && cur.stage + 1 >= 4) ||
+      (!(cur.kind === "new" || !!cur.lapsed) && action === "pass");
+    undoSnapRef.current = {
+      pool: pool.map((x) => ({ ...x })),
+      curId,
+      step,
+      done,
+      total,
+      prevWord: { ...cur },
+      prevDetail: detail,
+      prevOutcome: action,
+      prevCounts: { ...counts.current },
+      prevSummary: [...summaryRef.current],
+      hadServerSubmit: willSubmitServer,
+    };
+    setCanUndo(true);
+
     // 1. 确认标为熟词：后台提交 master，记录进小结（绿色「已标熟」），0ms 切下一词
     if (action === "master") {
       void submitServerRate(cur, "master");
@@ -750,6 +785,93 @@ function Study() {
     }
   }, [screen, cur, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
 
+  /** 拼写页「回车二连击」直接切下一词（不跳详情页，手机端保持 input 挂载、软键盘全程不收起） */
+  const advanceSpellInPlace = useCallback((firstTryPass: boolean) => {
+    if (!cur || busy) return;
+    stopSpeaking();
+    setAutoPlayingEx(false);
+
+    if (inGroupSpell) {
+      const nextPassed = [...spellPassed];
+      if (firstTryPass) nextPassed[spellIdx] = true;
+      setSpellPassed(nextPassed);
+
+      let nextIdx = -1;
+      for (let i = spellIdx + 1; i < nextPassed.length; i++) {
+        if (!nextPassed[i]) { nextIdx = i; break; }
+      }
+      if (nextIdx === -1) {
+        for (let i = 0; i <= spellIdx; i++) {
+          if (!nextPassed[i]) { nextIdx = i; break; }
+        }
+        if (nextIdx !== -1) setSpellRound((r) => r + 1);
+      }
+
+      if (nextIdx === -1) {
+        const pending = pendingSummaryRef.current;
+        goSummary(pending?.nextPool ?? pool, pending?.nextDone ?? done, pending?.nextGoal ?? total);
+      } else {
+        setSpellIdx(nextIdx);
+        setDetail(null);
+        setDetailErr("");
+      }
+      return;
+    }
+
+    // 复习模式第 3 阶听音拼写：同样支持原地回车二连击直接过词
+    counts.current.all++;
+    if (firstTryPass) {
+      counts.current.know++;
+      const cachedDetail = cache.current.get(cur.spelling) ?? null;
+      const estDays = estimateNextDays(cur, cachedDetail);
+      void submitServerRate(cur, "know");
+      counts.current.reviewN++;
+      recordSummary(cur, cachedDetail, estDays, estDays === -1);
+      const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));
+      finishOrAdvance(nextPool, done + 1, total, cur.wordId);
+    } else {
+      const gap = nextGap(0, step, true);
+      const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
+      finishOrAdvance(nextPool, done, total, cur.wordId);
+    }
+  }, [cur, busy, inGroupSpell, spellPassed, spellIdx, pool, done, total, step, goSummary, estimateNextDays, submitServerRate, recordSummary, finishOrAdvance]);
+
+  /** 撤回上一次「下一词」操作：0ms 回到上一词详情页（可顺手点「记错了」），Alt+空格 / 顶栏 ↩ / 手机右滑触发 */
+  const triggerUndo = useCallback(() => {
+    const snap = undoSnapRef.current;
+    if (!snap || inGroupSpell || busy) return;
+    undoSnapRef.current = null;
+    setCanUndo(false);
+    setUndoPop(true);
+    setTimeout(() => setUndoPop(false), 280);
+    if (masterTimerRef.current) {
+      clearTimeout(masterTimerRef.current);
+      masterTimerRef.current = null;
+    }
+    stopSpeaking();
+    setAutoPlayingEx(false);
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try { navigator.vibrate(12); } catch { /* ignore */ }
+    }
+    if (snap.hadServerSubmit) {
+      void submitServerRate(snap.prevWord, "reset");
+    }
+    counts.current = { ...snap.prevCounts };
+    summaryRef.current = [...snap.prevSummary];
+    setPool(snap.pool);
+    setCurId(snap.curId);
+    setStep(snap.step);
+    setDone(snap.done);
+    setTotal(snap.total);
+    setDetail(snap.prevDetail ?? cache.current.get(snap.prevWord.spelling) ?? null);
+    setDetailErr("");
+    setAnswerOutcome(snap.prevOutcome === "master" ? "pass" : snap.prevOutcome);
+    answerEnteredAtRef.current = Date.now();
+    setScreen("answer");
+    window.scrollTo(0, 0);
+    toast(`已撤回「${snap.prevWord.display ?? snap.prevWord.spelling}」`);
+  }, [inGroupSpell, busy, submitServerRate, toast]);
+
   /** 顶栏星标：一键切换加入/移出「我的生词」 */
   const toggleStar = useCallback(() => {
     if (!cur) return;
@@ -799,6 +921,11 @@ function Study() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
+      if (e.altKey && (e.code === "Space" || e.key === " ")) {
+        e.preventDefault();
+        triggerUndo();
+        return;
+      }
       const k = e.key.toLowerCase();
       if (k === "r" && cur) { e.preventDefault(); speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice)); return; }
       if (e.key === "Delete" && cur && !busy) { e.preventDefault(); triggerMaster(); return; }
@@ -815,7 +942,7 @@ function Study() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, settings.accent, settings.voice]);
+  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, settings.accent, settings.voice]);
 
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
@@ -854,6 +981,20 @@ function Study() {
           </div>
         )}
         <div className="study-top-actions">
+          {!inGroupSpell && canUndo && (
+            <button
+              type="button"
+              className={"bubei-top-icon bubei-top-undo" + (undoPop ? " pop" : "")}
+              title="撤回上一词（Alt + 空格 / 长按「不认识」）"
+              aria-label="撤回上一词"
+              onClick={triggerUndo}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 14L4 9l5-5" />
+                <path d="M4 9h10.5a4.5 4.5 0 0 1 0 9H11" />
+              </svg>
+            </button>
+          )}
           {inGroupSpell && (
             <button
               type="button"
@@ -890,12 +1031,14 @@ function Study() {
       {screen === "front" ? (
         task === "spell" ? (
           <SpellCard
-            key={`${cur.wordId}-${cur.stage}-${step}-${spellIdx}-${spellRound}`}
+            key="spell-card"
+            roundKey={`${cur.wordId}-${cur.stage}-${step}-${spellIdx}-${spellRound}`}
             item={cur}
             accent={settings.accent}
             voice={settings.voice}
             hintZh={frontHintZh}
-            onDone={(firstTryPass) => showAnswer(firstTryPass ? "pass" : "fail")}
+            onAdvance={advanceSpellInPlace}
+            onInspectDetail={(firstTryPass) => showAnswer(firstTryPass ? "pass" : "fail")}
           />
         ) : task === "blind" ? (
           <BlindListenCard
@@ -904,6 +1047,9 @@ function Study() {
             accent={settings.accent}
             voice={settings.voice}
             onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+            onMaster={triggerMaster}
+            canUndo={canUndo}
+            onUndo={triggerUndo}
           />
         ) : task === "choice" || task === "listen" ? (
           <ChoiceCard
@@ -922,6 +1068,9 @@ function Study() {
             accent={settings.accent}
             voice={settings.voice}
             onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+            onMaster={triggerMaster}
+            canUndo={canUndo}
+            onUndo={triggerUndo}
             examples={frontExamples}
             keywords={frontKeywords}
             exRef={frontExRef}
@@ -965,9 +1114,26 @@ function Study() {
           {detail && (
             <div className="rate-bar">
               <div className={"inner" + (answerOutcome === "fail" ? " single" : "")}>
-                <button type="button" className="rate-btn rate-know" disabled={busy} onClick={() => confirmAnswer(answerOutcome)}>下一词</button>
+                <LongPressActionBtn
+                  className="rate-btn rate-know"
+                  label="下一词"
+                  holdLabel="松手标为熟词"
+                  holdTone="master"
+                  disabled={busy}
+                  onTap={() => confirmAnswer(answerOutcome)}
+                  onHold={triggerMaster}
+                />
                 {answerOutcome !== "fail" && (
-                  <button type="button" className="rate-btn rate-fuzzy" disabled={busy} onClick={() => setAnswerOutcome("fail")}>记错了</button>
+                  <LongPressActionBtn
+                    className="rate-btn rate-fuzzy"
+                    label="记错了"
+                    holdLabel="松手撤回上一词"
+                    holdTone="undo"
+                    holdEnabled={canUndo && !inGroupSpell}
+                    disabled={busy}
+                    onTap={() => setAnswerOutcome("fail")}
+                    onHold={triggerUndo}
+                  />
                 )}
               </div>
             </div>
@@ -1193,12 +1359,136 @@ function ChoiceCard({
 }
 
 /** 题型 2 & 4：带例句语境回忆 / 无例句纯看词回忆 */
+/**
+ * 长按 0.45 秒触发按钮（轻点 = 正常操作；按住 0.45s 蓄满光条且手指仍在框内松手 = 触发长按动作；滑出框外立刻取消防后悔）
+ */
+function LongPressActionBtn({
+  label,
+  holdLabel,
+  holdTone = "master",
+  holdEnabled = true,
+  className,
+  disabled,
+  onTap,
+  onHold,
+}: {
+  label: string;
+  holdLabel: string;
+  holdTone?: "master" | "undo";
+  holdEnabled?: boolean;
+  className: string;
+  disabled?: boolean;
+  onTap: () => void;
+  onHold: () => void;
+}) {
+  const [pressing, setPressing] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const activeRef = useRef(false);
+  const armedRef = useRef(false);
+  const cancelledRef = useRef(false);
+
+  const clearTimer = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearTimer(), []);
+
+  const isInside = (x: number, y: number) => {
+    const r = rectRef.current;
+    if (!r) return false;
+    const pad = 10;
+    return x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+  };
+
+  const reset = () => {
+    clearTimer();
+    activeRef.current = false;
+    armedRef.current = false;
+    setPressing(false);
+    setArmed(false);
+  };
+
+  return (
+    <button
+      type="button"
+      className={className + " lp-btn lp-" + holdTone + (pressing ? " lp-pressing" : "") + (armed ? " lp-armed" : "")}
+      disabled={disabled}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (disabled || (e.pointerType === "mouse" && e.button !== 0)) return;
+        rectRef.current = e.currentTarget.getBoundingClientRect();
+        activeRef.current = true;
+        armedRef.current = false;
+        cancelledRef.current = false;
+        setArmed(false);
+        clearTimer();
+        if (holdEnabled) {
+          setPressing(true);
+          timerRef.current = setTimeout(() => {
+            timerRef.current = null;
+            if (!activeRef.current || cancelledRef.current) return;
+            armedRef.current = true;
+            setArmed(true);
+            if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+              try { navigator.vibrate(15); } catch { /* ignore */ }
+            }
+          }, 450);
+        }
+      }}
+      onPointerMove={(e) => {
+        if (!activeRef.current) return;
+        if (!isInside(e.clientX, e.clientY)) {
+          cancelledRef.current = true;
+          reset();
+        }
+      }}
+      onPointerUp={(e) => {
+        if (!activeRef.current) return;
+        const inside = isInside(e.clientX, e.clientY);
+        const wasArmed = armedRef.current;
+        const wasCancelled = cancelledRef.current;
+        reset();
+        if (!inside || wasCancelled) return;
+        if (wasArmed && holdEnabled) {
+          if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+            try { navigator.vibrate([12, 30, 18]); } catch { /* ignore */ }
+          }
+          onHold();
+        } else {
+          onTap();
+        }
+      }}
+      onPointerCancel={() => {
+        cancelledRef.current = true;
+        reset();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (!disabled) onTap();
+        }
+      }}
+    >
+      <span className="lp-fill" aria-hidden />
+      <span className="lp-label">{armed ? holdLabel : label}</span>
+    </button>
+  );
+}
+
 function RecallCard({
   item,
   showExample,
   accent,
   voice,
   onDone,
+  onMaster,
+  canUndo,
+  onUndo,
   examples,
   keywords,
   exRef,
@@ -1208,6 +1498,9 @@ function RecallCard({
   accent: "us" | "uk";
   voice: "female" | "male";
   onDone: (passed: boolean) => void;
+  onMaster: () => void;
+  canUndo: boolean;
+  onUndo: () => void;
   examples: Array<{ en: string; zh?: string }>;
   keywords: string[];
   exRef: React.MutableRefObject<HTMLDivElement | null>;
@@ -1325,8 +1618,8 @@ function RecallCard({
 
       <div className="rate-bar" onClick={(e) => e.stopPropagation()}>
         <div className="inner">
-          <button type="button" className="rate-btn rate-know" onClick={() => onDone(true)}>认识</button>
-          <button type="button" className="rate-btn rate-fuzzy" onClick={() => onDone(false)}>不认识</button>
+          <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true)} onHold={onMaster} />
+          <LongPressActionBtn className="rate-btn rate-fuzzy" label="不认识" holdLabel="松手撤回上一词" holdTone="undo" holdEnabled={canUndo} onTap={() => onDone(false)} onHold={onUndo} />
         </div>
       </div>
 
@@ -1351,11 +1644,17 @@ function BlindListenCard({
   accent,
   voice,
   onDone,
+  onMaster,
+  canUndo,
+  onUndo,
 }: {
   item: Item;
   accent: "us" | "uk";
   voice: "female" | "male";
   onDone: (passed: boolean) => void;
+  onMaster: () => void;
+  canUndo: boolean;
+  onUndo: () => void;
 }) {
   const vk = voiceKeyOf(accent, voice);
   const [revealed, setRevealed] = useState(false);
@@ -1421,8 +1720,8 @@ function BlindListenCard({
 
       <div className="rate-bar">
         <div className="inner">
-          <button type="button" className="rate-btn rate-know" onClick={() => onDone(true)}>认识</button>
-          <button type="button" className="rate-btn rate-fuzzy" onClick={() => onDone(false)}>不认识</button>
+          <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true)} onHold={onMaster} />
+          <LongPressActionBtn className="rate-btn rate-fuzzy" label="不认识" holdLabel="松手撤回上一词" holdTone="undo" holdEnabled={canUndo} onTap={() => onDone(false)} onHold={onUndo} />
         </div>
       </div>
     </div>
@@ -1485,22 +1784,27 @@ function diffSpelling(input: string, target: string): DiffChar[] {
  * - 拼对不变绿，直接平滑过渡到详情页（且仅首次一次拼对算通过，否则留在下一轮循环）
  */
 function SpellCard({
+  roundKey,
   item,
   accent,
   voice,
   hintZh,
-  onDone,
+  onAdvance,
+  onInspectDetail,
 }: {
+  roundKey: string;
   item: Item;
   accent: "us" | "uk";
   voice: "female" | "male";
   hintZh: string;
-  onDone: (firstTryPass: boolean) => void;
+  onAdvance: (firstTryPass: boolean) => void;
+  onInspectDetail: (firstTryPass: boolean) => void;
 }) {
   const vk = voiceKeyOf(accent, voice);
   const target = item.display ?? item.spelling;
   const [val, setVal] = useState("");
   const [wrongDiff, setWrongDiff] = useState<DiffChar[] | null>(null);
+  const [solved, setSolved] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
   const hadErrorRef = useRef(false);
@@ -1508,6 +1812,8 @@ function SpellCard({
   valRef.current = val;
   const wrongDiffRef = useRef(wrongDiff);
   wrongDiffRef.current = wrongDiff;
+  const solvedRef = useRef(solved);
+  solvedRef.current = solved;
   const shiftRightDownRef = useRef(false);
   const shiftRightUsedComboRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -1522,19 +1828,29 @@ function SpellCard({
     speakWord(item.spelling, vk);
   }, [item.spelling, vk]);
 
+  // 切词时原地重置状态但不卸载组件，保持手机软键盘全程不收起
   useEffect(() => {
+    setVal("");
+    setWrongDiff(null);
+    setSolved(false);
+    setShowHint(false);
+    hadErrorRef.current = false;
     replay();
     if (isTouch) {
-      const t = setTimeout(() => inputRef.current?.focus(), 40);
+      const t = setTimeout(() => inputRef.current?.focus(), 30);
       return () => clearTimeout(t);
     }
-    // 桌面端故意不聚焦真实 input，彻底阻断搜狗/微软中文输入法弹出候选框
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-  }, [replay, isTouch]);
+  }, [roundKey, replay, isTouch]);
 
   const submitValue = useCallback((rawVal: string) => {
+    if (solvedRef.current) {
+      onAdvance(!hadErrorRef.current);
+      if (isTouch) inputRef.current?.focus();
+      return;
+    }
     const normIn = normalizeSpell(rawVal);
     const normTarget = normalizeSpell(target);
     if (!normIn) {
@@ -1544,20 +1860,23 @@ function SpellCard({
     }
     if (normIn === normTarget) {
       setWrongDiff(null);
-      onDone(!hadErrorRef.current);
+      setSolved(true);
+      replay();
+      if (isTouch) inputRef.current?.focus();
     } else {
       hadErrorRef.current = true;
       setWrongDiff(diffSpelling(rawVal, target));
       replay();
       if (isTouch) inputRef.current?.focus();
     }
-  }, [target, replay, isTouch, onDone]);
+  }, [target, replay, isTouch, onAdvance]);
 
   const submit = useCallback(() => submitValue(valRef.current), [submitValue]);
 
   // 全局硬件键码监听：
   // 1) 右 Shift 单击松开（keyup）稳定切换中文提示，兼容 Windows 输入法
   // 2) 桌面端直接用物理 e.code (KeyA..KeyZ / Space / Minus / Quote / Backspace / Enter) 拼写，100% 免疫中文输入法
+  // 3) 拼对亮绿后，回车或空格直接切下一词
   useEffect(() => {
     const codeToChar = (e: KeyboardEvent): string | null => {
       if (e.code.startsWith("Key") && e.code.length === 4) {
@@ -1599,6 +1918,15 @@ function SpellCard({
         e.stopPropagation();
         e.stopImmediatePropagation();
         if (!e.repeat) submit();
+        return;
+      }
+      if (solvedRef.current) {
+        if (e.code === "Space" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          if (!e.repeat) submit();
+        }
         return;
       }
       if (e.key === "Backspace" || e.code === "Backspace") {
@@ -1648,6 +1976,7 @@ function SpellCard({
   const sanitizeAscii = (s: string) => s.replace(/[^a-zA-Z0-9\s'-]/g, "");
 
   const handleChange = (nextRaw: string) => {
+    if (solvedRef.current) return;
     const nextVal = sanitizeAscii(nextRaw);
     if (wrongDiff) {
       const added = nextVal.length > val.length ? nextVal.slice(val.length) : "";
@@ -1662,6 +1991,10 @@ function SpellCard({
     if (e.key === "Enter") {
       e.preventDefault();
       submit();
+      return;
+    }
+    if (solvedRef.current) {
+      e.preventDefault();
       return;
     }
     if (wrongDiff && /^[a-zA-Z0-9\s'-]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -1684,7 +2017,16 @@ function SpellCard({
     <div className="front" onClick={() => { if (isTouch) inputRef.current?.focus(); }}>
       <div className="front-top spell-top">
         <div className="spell-stage-row">
-          {wrongDiff ? (
+          {solved ? (
+            <button
+              type="button"
+              className="spell-ok-word spell-ok-btn"
+              onClick={(e) => { e.stopPropagation(); onInspectDetail(!hadErrorRef.current); }}
+              title="点击查看完整词条详情"
+            >
+              {formattedTarget}
+            </button>
+          ) : wrongDiff ? (
             <div className="spell-diff-wrap">
               <div className="spell-diff-attempt">
                 {wrongDiff.map((c, i) => (
@@ -1713,8 +2055,9 @@ function SpellCard({
               ref={inputRef}
               type="email"
               inputMode="email"
+              enterKeyHint={solved ? "next" : "done"}
               lang="en"
-              className={"spell-input" + (wrongDiff ? " spell-input-ghost" : "")}
+              className={"spell-input" + (wrongDiff || solved ? " spell-input-ghost" : "")}
               value={val}
               onChange={(e) => handleChange(e.target.value)}
               onKeyDown={handleInputKeyDown}
@@ -1737,7 +2080,7 @@ function SpellCard({
             <span className="spk-ico"><IconSpeaker /></span>
             {ipa && <span className="ipa">{ipa}</span>}
           </button>
-          {hintZh && (
+          {!solved && hintZh && (
             <button
               type="button"
               className={"spell-bulb-btn" + (showHint ? " on" : "")}
@@ -1749,10 +2092,22 @@ function SpellCard({
               <span>{showHint ? "隐藏释义" : "中文提示"}</span>
             </button>
           )}
+          {solved && (
+            <button
+              type="button"
+              className="spell-detail-link"
+              onClick={(e) => { e.stopPropagation(); onInspectDetail(!hadErrorRef.current); }}
+            >
+              查看详情 ›
+            </button>
+          )}
         </div>
 
-        {showHint && hintZh && (
-          <div className="spell-hint-zh">{hintZh}</div>
+        {(solved || showHint) && hintZh && (
+          <div className={"spell-hint-zh" + (solved ? " solved" : "")}>
+            <div>{hintZh}</div>
+            {solved && <div className="spell-next-tip">再按回车下一词</div>}
+          </div>
         )}
       </div>
 
@@ -1761,14 +2116,19 @@ function SpellCard({
           type="button"
           className="spell-circle-btn"
           aria-label="清空输入"
-          onClick={() => { setWrongDiff(null); setVal(""); if (isTouch) inputRef.current?.focus(); }}
-        >✕</button>
+          onClick={() => {
+            if (solved) { onInspectDetail(!hadErrorRef.current); return; }
+            setWrongDiff(null);
+            setVal("");
+            if (isTouch) inputRef.current?.focus();
+          }}
+        >{solved ? "详" : "✕"}</button>
         <button
           type="button"
           className="spell-circle-btn primary"
-          aria-label="确认拼写"
+          aria-label={solved ? "下一词" : "确认拼写"}
           onClick={submit}
-        >✓</button>
+        >{solved ? "→" : "✓"}</button>
       </div>
     </div>
   );

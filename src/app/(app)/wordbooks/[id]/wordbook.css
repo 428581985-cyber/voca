@@ -184,3 +184,12 @@
 /* 手机端让开底部 Tab 栏 */
 @media (max-width:767px){.to-top{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 16px)}}
 @media (prefers-reduced-motion:reduce){.to-top{animation:none}}
+.diff-pill{
+  font-size:11px;color:rgba(203,210,224,.45);
+  padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.04);
+  font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+.diff-pill.leech{
+  color:#f0a35e;background:rgba(240,163,94,.12);border:1px solid rgba(240,163,94,.26);
+}
+.st-leech{border-color:#f0a35e!important;background:rgba(240,163,94,.25)!important}

@@ -482,6 +482,67 @@ body{overscroll-behavior:none}
 .spell-ok-word{
   font-size:46px;font-weight:700;color:#4db89c;line-height:1.18;letter-spacing:-.01em;
 }
+.spell-ok-btn{
+  border:0;background:transparent;padding:0;cursor:pointer;text-align:left;
+  animation:spell-pop .2s cubic-bezier(.2,.9,.3,1);
+}
+@keyframes spell-pop{0%{opacity:.6;transform:scale(.97)}100%{opacity:1;transform:scale(1)}}
+.spell-detail-link{
+  border:0;background:transparent;padding:2px 6px;color:rgba(203,210,224,.56);
+  font-size:13px;cursor:pointer;transition:color .15s;
+}
+.spell-detail-link:hover{color:var(--text)}
+.spell-hint-zh.solved{
+  border-color:rgba(77,184,156,.26);background:rgba(77,184,156,.08);
+  animation:spell-pop .2s ease;
+}
+.spell-next-tip{
+  margin-top:6px;font-size:12px;color:rgba(77,184,156,.85);
+}
+/* 长按 0.45 秒标熟进度条 */
+.lp-btn{
+  position:relative;overflow:hidden;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+  transition:transform .16s cubic-bezier(.2,.9,.3,1), border-color .15s, box-shadow .18s, color .15s;
+}
+.lp-fill{
+  position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(90deg, rgba(77,184,156,.24), rgba(77,184,156,.46));
+  transform-origin:left center;transform:scaleX(0);opacity:0;
+  transition:transform .12s ease-out, opacity .12s ease-out;
+}
+.lp-btn.lp-pressing .lp-fill{
+  transform:scaleX(1);opacity:1;
+  transition:transform .45s linear, opacity .08s ease;
+}
+.lp-btn.lp-armed{
+  transform:scale(1.02);
+  border-color:rgba(77,184,156,.82)!important;
+  box-shadow:0 0 18px rgba(77,184,156,.28);
+  color:#d9fff4!important;
+}
+.lp-btn.lp-undo .lp-fill{
+  background:linear-gradient(90deg, rgba(240,163,94,.22), rgba(240,163,94,.44));
+}
+.lp-btn.lp-undo.lp-armed{
+  transform:scale(1.02);
+  border-color:rgba(240,163,94,.82)!important;
+  box-shadow:0 0 18px rgba(240,163,94,.28);
+  color:#ffe7cf!important;
+}
+.lp-label{position:relative;z-index:1}
+.bubei-leech-pill{
+  display:inline-flex;align-items:center;
+  font-size:11px;font-weight:500;letter-spacing:.2px;
+  color:#f0a35e;background:rgba(240,163,94,.12);
+  border:1px solid rgba(240,163,94,.26);border-radius:999px;
+  padding:2px 8px;margin-top:8px;white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.bubei-top-undo{display:inline-flex!important;align-items:center;justify-content:center}
+.bubei-top-undo svg{width:16px;height:16px}
+.bubei-top-undo.pop{animation:undo-pop .25s ease}
+@keyframes undo-pop{0%{transform:scale(.85)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
 .spell-diff-wrap{
   display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 20px;
 }

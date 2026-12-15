@@ -43,6 +43,9 @@ type MyWord = {
   status: string;
   pie: number;
   source: WordSource;
+  difficulty?: number | null;
+  lapses?: number;
+  isLeech?: boolean;
 };
 
 const tabKey = (userId: string) => `aiword.wordbooks.tab.${userId}`;
@@ -58,8 +61,8 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const [myBookId, setMyBookId] = useState<string | null>(cachedMy?.bookId ?? null);
   const [myIsCurrent, setMyIsCurrent] = useState(cachedMy?.isCurrent ?? false);
   const [quickInput, setQuickInput] = useState("");
-  const [sourceFilter, setSourceFilter] = useState<"all" | WordSource>("all");
-  const [sortBy, setSortBy] = useState<"newest" | "mastery" | "alpha">("newest");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "leech" | WordSource>("all");
+  const [sortBy, setSortBy] = useState<"newest" | "difficulty" | "mastery" | "alpha">("newest");
   const [adding, setAdding] = useState(false);
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
@@ -171,10 +174,14 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
     if (!myWords) return [];
     const q = quickInput.trim().toLowerCase();
     const list = myWords.filter((w) => {
-      if (sourceFilter !== "all" && w.source !== sourceFilter) return false;
+      if (sourceFilter === "leech" && !w.isLeech) return false;
+      if (sourceFilter !== "all" && sourceFilter !== "leech" && w.source !== sourceFilter) return false;
       if (!q) return true;
       return w.spelling.toLowerCase().includes(q) || w.def.includes(q);
     });
+    if (sortBy === "difficulty") {
+      return [...list].sort((a, b) => (b.difficulty ?? -1) - (a.difficulty ?? -1) || (b.lapses ?? 0) - (a.lapses ?? 0));
+    }
     if (sortBy === "mastery") {
       return [...list].sort((a, b) => b.pie - a.pie);
     }
@@ -279,19 +286,19 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
 
                 <div className="mywords-filters">
                   <div className="mywords-filter-group">
-                    {(["all", "ext", "web", "mobile", "import"] as const).map((k) => (
+                    {(["all", "leech", "ext", "web", "mobile", "import"] as const).map((k) => (
                       <button
                         key={k}
                         type="button"
-                        className={"myword-filter" + (sourceFilter === k ? " on" : "")}
+                        className={"myword-filter" + (sourceFilter === k ? " on" : "") + (k === "leech" ? " leech" : "")}
                         onClick={() => setSourceFilter(k)}
                       >
-                        {k === "all" ? "全部" : SOURCE_LABEL[k]}
+                        {k === "all" ? "全部" : k === "leech" ? "顽固" : SOURCE_LABEL[k]}
                       </button>
                     ))}
                   </div>
                   <div className="mywords-sort-group">
-                    {([["newest", "最新"], ["mastery", "掌握度"], ["alpha", "A-Z"]] as const).map(([k, label]) => (
+                    {([["newest", "最新"], ["difficulty", "难度"], ["mastery", "掌握度"], ["alpha", "A-Z"]] as const).map(([k, label]) => (
                       <button
                         key={k}
                         type="button"
@@ -354,6 +361,14 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                           )}
                         </div>
                         <div className="myword-ops" onClick={(e) => e.stopPropagation()}>
+                          {w.difficulty != null && (
+                            <span
+                              className={"myword-diff" + (w.isLeech ? " leech" : "")}
+                              title={w.isLeech ? `水蛭词 · 个人难度 ${w.difficulty.toFixed(1)}` : `个人难度 ${w.difficulty.toFixed(1)}`}
+                            >
+                              {w.isLeech ? `顽固 ${w.difficulty.toFixed(1)}` : `难度 ${w.difficulty.toFixed(1)}`}
+                            </span>
+                          )}
                           <span className="myword-src">{SOURCE_LABEL[w.source] ?? "导入"}</span>
                           {w.status === "mastered" && <span className="myword-st mastered">已掌握</span>}
                           <button

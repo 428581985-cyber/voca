@@ -48,7 +48,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
           translation: true,
           progress: {
             where: { userId: user.id, scope: GLOBAL_SCOPE },
-            select: { status: true, interval: true },
+            select: { status: true, interval: true, difficulty: true, reps: true, lapses: true },
             take: 1,
           },
         },
@@ -68,6 +68,9 @@ export const GET = withUser(async (_req, _ctx, user) => {
     status: string;
     pie: number;
     source: WordSource;
+    difficulty: number | null;
+    lapses: number;
+    isLeech: boolean;
   }> = [];
 
   for (const r of rows) {
@@ -80,6 +83,10 @@ export const GET = withUser(async (_req, _ctx, user) => {
       continue;
     }
     const core = wordCore({ translation: r.word.translation }, null);
+    const diff = prog?.difficulty != null ? Number(prog.difficulty.toFixed(1)) : null;
+    const lapses = prog?.lapses ?? 0;
+    const reps = prog?.reps ?? 0;
+    const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
     words.push({
       wordId: r.word.id,
       spelling: r.word.spelling,
@@ -90,6 +97,9 @@ export const GET = withUser(async (_req, _ctx, user) => {
       status: st,
       pie: pieProgress(deriveStatus({ progressStatus: st }), prog?.interval ?? 0),
       source: sources[r.word.id] ?? "import",
+      difficulty: diff,
+      lapses,
+      isLeech,
     });
   }
 

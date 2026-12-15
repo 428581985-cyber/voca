@@ -57,11 +57,21 @@ export async function GET(req: Request) {
 
   if (found) {
     const [prog, inBook] = await Promise.all([
-      prisma.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId: user.id, wordId: found.id, scope: GLOBAL_SCOPE } }, select: { status: true } }),
+      prisma.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId: user.id, wordId: found.id, scope: GLOBAL_SCOPE } }, select: { status: true, difficulty: true, reps: true } }),
       myBooks.length
         ? prisma.wordbookWord.findFirst({ where: { wordbookId: { in: myBooks.map((b) => b.id) }, wordId: found.id }, select: { wordId: true } })
         : Promise.resolve(null),
     ]);
+    // 真实阅读反查回炉加权：如果查到的是已经学过/已掌握的词，静默给个人难度 +0.6（上限 10.0）
+    if (prog && (prog.status === "learning" || prog.status === "mastered")) {
+      const nextDiff = Math.min(10, Number(((prog.difficulty ?? 5.5) + 0.6).toFixed(2)));
+      prisma.userWordProgress
+        .update({
+          where: { userId_wordId_scope: { userId: user.id, wordId: found.id, scope: GLOBAL_SCOPE } },
+          data: { difficulty: nextDiff },
+        })
+        .catch(() => {});
+    }
     const v = wordView(found, null);
     return extJson({
       spelling: found.spelling,

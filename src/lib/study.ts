@@ -836,7 +836,7 @@ export async function wordbookProgress(userId: string, wordbookId: string): Prom
 }
 
 /** 单词列表一行：pos 是主释义的词性（没有就是空串），def 不再内嵌词性 */
-export type ListRow = { id: string; spelling: string; display: string | null; pos: string; def: string; status: WordStatus; pie: number; due: string | null };
+export type ListRow = { id: string; spelling: string; display: string | null; pos: string; def: string; status: WordStatus; pie: number; due: string | null; difficulty: number | null; lapses: number; isLeech: boolean };
 
 /** 列表查询与书签定位共用的 SQL 片段：状态表达式、按厂商取的主释义、筛选条件、排序 */
 function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPreference, q: { status?: string; search?: string; sort?: string }) {
@@ -886,7 +886,11 @@ function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPre
         OR w.translation ILIKE ${like} ESCAPE '!' OR ww.word_id IN (SELECT word_id FROM ai_hit))`
     : Prisma.empty;
   const hasStatus = !!q.status && q.status !== "all";
-  const statusCond = hasStatus ? Prisma.sql` AND (${statusExpr}) = ${q.status}` : Prisma.empty;
+  const statusCond = !hasStatus
+    ? Prisma.empty
+    : q.status === "leech"
+      ? Prisma.sql` AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR COALESCE(p.lapses, 0) >= 2)`
+      : Prisma.sql` AND (${statusExpr}) = ${q.status}`;
   const where = Prisma.sql` WHERE ww.wordbook_id = ${wordbookId}${statusCond}${searchCond}`;
 
   // 排序：字母 / 词频 / 下次复习都补上 spelling 兜底，翻页时同一批词不会因为并列而漂移
@@ -895,7 +899,7 @@ function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPre
   // 直接用 random() 每次结果都变，翻页会重复漏词。
   // 用 hashtext 而不是 md5：它产出 int4，整数排序比 32 字符的字符串排序快一倍，
   // 实测 9654 词的词库翻到第 100 页 6.7ms，比按字母排序（13.3ms）还快。
-  // 倒序：排序值带 -desc 后缀（order-desc / alpha-desc / freq-desc / due-desc）。
+  // 倒序：排序值带 -desc 后缀（order-desc / alpha-desc / freq-desc / due-desc / difficulty-desc）。
   // 词频与下次复习时间两种倒序里，没有词频、没有到期日的词仍然排在最后（NULLS LAST 不跟着翻），
   // 否则「低频优先」第一屏全是词典没给词频的词。随机没有倒序，重选一次随机就是重新洗牌。
   const randomSeed = q.sort?.startsWith("random:") ? q.sort.slice(7) : null;
@@ -903,10 +907,11 @@ function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPre
   const key = desc ? q.sort!.slice(0, -5) : q.sort;
   const dir = Prisma.raw(desc ? "DESC" : "ASC");
   const orderBy = key === "alpha" ? Prisma.sql`w.spelling ${dir}`
-    : key === "due" ? Prisma.sql`(CASE WHEN (${statusExpr}) = 'learning' THEN p.due_date END) ${dir} NULLS LAST, w.spelling ${dir}`
-      : key === "freq" ? Prisma.sql`COALESCE(w.frq, w.bnc) ${dir} NULLS LAST, w.spelling ${dir}`
-        : randomSeed ? Prisma.sql`hashtext(w.id || ${randomSeed}) ASC, w.id ASC`
-          : Prisma.sql`ww.sort_order ${dir}, w.spelling ${dir}`;
+    : key === "difficulty" ? Prisma.sql`p.difficulty ${dir} NULLS LAST, COALESCE(p.lapses, 0) ${dir}, w.spelling ASC`
+      : key === "due" ? Prisma.sql`(CASE WHEN (${statusExpr}) = 'learning' THEN p.due_date END) ${dir} NULLS LAST, w.spelling ${dir}`
+        : key === "freq" ? Prisma.sql`COALESCE(w.frq, w.bnc) ${dir} NULLS LAST, w.spelling ${dir}`
+          : randomSeed ? Prisma.sql`hashtext(w.id || ${randomSeed}) ASC, w.id ASC`
+            : Prisma.sql`ww.sort_order ${dir}, w.spelling ${dir}`;
   return { statusExpr, col, coreExpr, aiJoin, bookJoin, cte, where, orderBy, hasStatus, kw };
 }
 
@@ -922,11 +927,11 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
   const master = await getConfigInt("study.master_interval");
   const { statusExpr, col, coreExpr, aiJoin, bookJoin, cte, where, orderBy, hasStatus, kw } = listQuery(userId, wordbookId, scope, settings.aiProvider, q);
 
-  type PageRow = { id: string; spelling: string; display: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; due_date: Date | null };
-  const [rows, countRows] = await Promise.all([
+  type PageRow = { id: string; spelling: string; display: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; due_date: Date | null; difficulty: number | null; reps: number | null; lapses: number | null };
+  const [rows, countRows, leechRows] = await Promise.all([
     prisma.$queryRaw<PageRow[]>`
       ${cte}SELECT ww.word_id AS id, w.spelling, w.display, w.translation, ${coreExpr} AS core, ${col("core_pos")} AS core_pos,
-             (${statusExpr}) AS status, p.interval, p.due_date
+             (${statusExpr}) AS status, p.interval, p.due_date, p.difficulty, p.reps, p.lapses
       ${bookJoin}${aiJoin}${where}
       ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${cursor}`,
     // 状态计数按整本词库算，不受搜索与筛选影响（审计 F022）
@@ -934,26 +939,30 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
       SELECT (${statusExpr}) AS status, count(*)::bigint AS n
       FROM wordbook_word ww LEFT JOIN user_word_progress p ON p.word_id = ww.word_id AND p.user_id = ${userId} AND p.scope = ${scope}
       WHERE ww.wordbook_id = ${wordbookId} GROUP BY 1`,
+    prisma.$queryRaw<Array<{ n: bigint }>>`
+      SELECT count(*)::bigint AS n
+      FROM wordbook_word ww JOIN user_word_progress p ON p.word_id = ww.word_id AND p.user_id = ${userId} AND p.scope = ${scope}
+      WHERE ww.wordbook_id = ${wordbookId} AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR COALESCE(p.lapses, 0) >= 2)`,
   ]);
 
-  const counts: Record<string, number> = { all: 0, new: 0, learning: 0, mastered: 0, none: 0 };
+  const counts: Record<string, number> = { all: 0, new: 0, learning: 0, mastered: 0, none: 0, leech: Number(leechRows[0]?.n ?? 0) };
   for (const c of countRows) { counts[c.status] = Number(c.n); counts.all += Number(c.n); }
-  /**
-   * 总数（列表底部的「共 N 词」与翻页判断）：
-   * - 没有筛选也没有搜索：就是整本的计数，前面那条查询已经算好；
-   * - 这一页没取满：说明已经到结果末尾，cursor + 本页行数就是准确总数；
-   * - 其余情况才真去数一遍（宽泛搜索的第一页、筛选后的中间页）。
-   * 服务器只有一个核，这条与分页查询并行发也不会更快，所以按需串行执行（性能优化 P1-4）。
-   */
   const total = !hasStatus && !kw ? counts.all
     : rows.length < limit ? cursor + rows.length
       : Number((await prisma.$queryRaw<Array<{ n: bigint }>>`${cte}SELECT count(*)::bigint AS n ${bookJoin}${where}`)[0]?.n ?? 0);
   const out: ListRow[] = rows.map((r) => {
     const core = wordCore({ translation: r.translation }, { core: r.core, corePos: r.core_pos });
+    const diff = r.difficulty != null ? Number(r.difficulty.toFixed(1)) : null;
+    const lapses = r.lapses ?? 0;
+    const reps = r.reps ?? 0;
+    const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
     return {
       id: r.id, spelling: r.spelling, display: r.display, pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
       pie: pieProgress(r.status, r.interval ?? 0, master),
       due: r.status === "learning" ? fromDate(r.due_date) : null,
+      difficulty: diff,
+      lapses,
+      isLeech,
     };
   });
   return { rows: out, total, counts, nextCursor: cursor + limit < total ? cursor + limit : null, isCurrent, ownProgress: scope !== GLOBAL_SCOPE };

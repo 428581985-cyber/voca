@@ -142,6 +142,17 @@
 .myword-ops{display:flex;align-items:center;gap:8px;flex:none}
 .myword-st{font-size:12px;color:var(--faint)}
 .myword-st.mastered{color:#4db89c}
+.myword-diff{
+  font-size:11px;color:rgba(203,210,224,.48);
+  padding:2px 6px;border-radius:6px;background:rgba(255,255,255,.04);
+  font-variant-numeric:tabular-nums;
+}
+.myword-diff.leech{
+  color:#f0a35e;background:rgba(240,163,94,.12);border:1px solid rgba(240,163,94,.24);
+}
+.myword-filter.leech.on{
+  color:#f0a35e;border-color:rgba(240,163,94,.42);background:rgba(240,163,94,.12);
+}
 .myword-del{
   width:28px;height:28px;border:0;border-radius:8px;
   background:transparent;color:var(--faint);font-size:18px;line-height:1;

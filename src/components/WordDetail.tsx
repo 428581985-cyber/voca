@@ -423,6 +423,11 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                   {detail.display ?? detail.spelling}
                 </span>
               )}
+              {p && ((p.difficulty != null && p.difficulty >= 7.5 && p.reps >= 1) || p.lapses >= 2) && (
+                <span className="bubei-leech-pill" title="水蛭词：反复遗忘或个人难度偏高">
+                  顽固{p.difficulty != null ? ` · ${p.difficulty.toFixed(1)}` : ""}
+                </span>
+              )}
               {dotState === "none" ? null : dotState === "fail" ? (
                 <div className="bubei-done-dot-wrap">
                   <div className="bubei-dots" aria-hidden>
