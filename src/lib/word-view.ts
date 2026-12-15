@@ -94,6 +94,7 @@ function cleanGlossText(s: string): string {
     .replace(DIRTY_MARKS, "")
     .replace(/\[[^\]]*\]\s*/g, "")
     .replace(/【[^】]*】\s*/g, "")
+    .replace(/[（(][^）)]*[a-zA-Z][^）)]*[）)]/g, "")
     .replace(/^\([^)]*\)\s*/g, "")
     .replace(/^（[^）]*）\s*/g, "")
     .replace(/,\s*/g, "，")

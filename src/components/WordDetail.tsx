@@ -224,7 +224,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
   const memoryEmpty = !v.mnemonic && !v.etymology && !v.usage && !limitedMemory.length;
 
   // 《不背单词》精简学习答案页：1:1 对齐 constrain / plunge / baffle / adjustment 截图
-  const formatZh = (s: string) => s.replace(/\[[^\]]*\]\s*/g, "").replace(/【[^】]*】\s*/g, "").replace(/,\s*/g, "，").replace(/;\s*/g, "；").trim();
+  const formatZh = (s: string) => s.replace(/\[[^\]]*\]\s*/g, "").replace(/【[^】]*】\s*/g, "").replace(/[（(][^）)]*[a-zA-Z][^）)]*[）)]/g, "").replace(/,\s*/g, "，").replace(/;\s*/g, "；").trim();
   const normEn = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s*\([^)]*\)/g, "").replace(/\s{2,}/g, " ").trim();
   const stripPos = (s: string) => formatZh(s).replace(/^(?:[a-z]+\.\s*)+/i, "").trim();
   const briefZh = (s: string) => formatZh(s).split(/[，；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 2).join("；");

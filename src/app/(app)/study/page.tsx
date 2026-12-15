@@ -93,11 +93,11 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
   return { nextPool, nextId: fresh.wordId };
 }
 
-/** 三阶渐进复习 + 新词 4/5 轮学习：
+/** 三阶渐进复习 + 新词 4 轮学习（整组学完后统一进入本组拼写巩固）：
  * - 复习词（首次未遗忘）：第 1 次看词回忆 → 第 2 次盲听辨词 → 第 3 次及以上听音默写
- * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆 (→ 4=可选听音默写)
+ * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆
  */
-function taskOf(item: Item, spellAfterLearn: boolean): TaskType {
+function taskOf(item: Item): TaskType {
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
     const reps = item.reps ?? 0;
@@ -108,8 +108,7 @@ function taskOf(item: Item, spellAfterLearn: boolean): TaskType {
   if (item.stage === 0) return hasChoices ? "choice" : "context";
   if (item.stage === 1) return "context";
   if (item.stage === 2) return hasChoices ? "listen" : "bare";
-  if (item.stage === 3) return "bare";
-  return spellAfterLearn ? "spell" : "bare";
+  return "bare";
 }
 
 /** 流式词池无需固定插队函数 */
@@ -156,13 +155,22 @@ function Study() {
   const [myWordIds, setMyWordIds] = useState<Set<string>>(() => new Set());
   const [starPop, setStarPop] = useState(false);
   const [masterFlash, setMasterFlash] = useState(false);
-  const cur = curId ? pool.find((x) => x.wordId === curId) : undefined;
+  // 本组新词全部学完后的「整组听音拼写巩固」队列
+  const [spellQueue, setSpellQueue] = useState<Item[]>([]);
+  const [spellIdx, setSpellIdx] = useState(0);
+  const inGroupSpell = spellQueue.length > 0;
+  const pendingSummaryRef = useRef<{ nextPool: Item[]; nextDone: number; nextGoal: number } | null>(null);
+  const masterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cur = inGroupSpell ? spellQueue[spellIdx] : (curId ? pool.find((x) => x.wordId === curId) : undefined);
   const curRef = useRef(cur);
   curRef.current = cur;
   const bookRef = useRef<string | null>(null);
   const refillingRef = useRef(false);
   const exhaustedRef = useRef(false);
-  useEffect(() => () => { stopSpeaking(); }, []);
+  useEffect(() => () => {
+    stopSpeaking();
+    if (masterTimerRef.current) clearTimeout(masterTimerRef.current);
+  }, []);
 
   const fetchDetail = useCallback(async (spelling: string) => {
     const hit = cache.current.get(spelling);
@@ -439,12 +447,12 @@ function Study() {
 
   // 正面出现时只有「听音辨义」自动发音；看词选义和回忆页不点击不自动读
   useEffect(() => {
-    if (screen !== "front" || !cur || meLoading) return;
-    if (taskOf(cur, !!settings.spellAfterLearn) === "listen") {
+    if (screen !== "front" || !cur || meLoading || inGroupSpell) return;
+    if (taskOf(cur) === "listen") {
       speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.wordId, cur?.stage, step, screen, meLoading]);
+  }, [cur?.wordId, cur?.stage, step, screen, meLoading, inGroupSpell]);
 
   const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false): Promise<{ nextInterval?: number } | null> => {
     const body = { wordId: item.wordId, result: r, date: localToday(), clientTs: `${item.wordId}-${Date.now()}`, wordbookId: bookRef.current ?? undefined, ...(lapsed ? { lapsed: true } : {}) };
@@ -517,6 +525,40 @@ function Study() {
     }
   }, [screen, cur, fetchDetail, settings]);
 
+  const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
+    setDone(finalDone);
+    setTotal(finalGoal);
+    try {
+      const now = Date.now();
+      const sk = sessionKeyOf(mode, extra);
+      const carryItems = mode === "review"
+        ? []
+        : finalPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
+      localStorage.removeItem(sk);
+      localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems, updatedAt: now }));
+      fetch("/api/study/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          key: sk,
+          clear: true,
+          clearedAt: now,
+          carry: mode === "review" ? undefined : { items: carryItems, updatedAt: now },
+        }),
+        keepalive: true,
+      }).catch(() => {});
+      const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
+      sessionStorage.setItem("voca_last_summary", JSON.stringify({
+        items: sortedItems,
+        totalDone: finalDone,
+        mode,
+        masteredCount: counts.current.masterN,
+      }));
+    } catch { /* ignore */ }
+    const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
+    router.replace(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`);
+  }, [router, extra, mode]);
+
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
     stopSpeaking();
     setAutoPlayingEx(false);
@@ -524,38 +566,24 @@ function Study() {
 
     const remainingCount = nextPool.filter((x) => !x.graduated && !x.mastered).length;
     if (nextDone >= nextGoal || remainingCount === 0) {
-      // 完成本组：不要切回 front（彻底避免跳转小结前闪出下一个词）
-      setDone(nextDone);
-      setTotal(nextGoal);
-      try {
-        const now = Date.now();
-        const sk = sessionKeyOf(mode, extra);
-        const carryItems = mode === "review"
-          ? []
-          : nextPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
-        localStorage.removeItem(sk);
-        localStorage.setItem(CARRY_KEY, JSON.stringify({ items: carryItems, updatedAt: now }));
-        fetch("/api/study/session", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            key: sk,
-            clear: true,
-            clearedAt: now,
-            carry: mode === "review" ? undefined : { items: carryItems, updatedAt: now },
-          }),
-          keepalive: true,
-        }).catch(() => {});
-        const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
-        sessionStorage.setItem("voca_last_summary", JSON.stringify({
-          items: sortedItems,
-          totalDone: nextDone,
-          mode,
-          masteredCount: counts.current.masterN,
-        }));
-      } catch { /* ignore */ }
-      const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-      router.replace(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`);
+      // 新词模式开启「新词学完追加默写」时，先对本组刚毕业的新词集中走一轮拼写巩固，再进小结页
+      if (mode !== "review" && settings.spellAfterLearn) {
+        const toSpell = nextPool.filter((x) => x.graduated && !x.mastered);
+        if (toSpell.length > 0) {
+          pendingSummaryRef.current = { nextPool, nextDone, nextGoal };
+          setPool(nextPool);
+          setDone(nextDone);
+          setTotal(nextGoal);
+          setSpellQueue(toSpell);
+          setSpellIdx(0);
+          setDetail(null);
+          setDetailErr("");
+          setScreen("front");
+          window.scrollTo(0, 0);
+          return;
+        }
+      }
+      goSummary(nextPool, nextDone, nextGoal);
       return;
     }
 
@@ -570,11 +598,39 @@ function Study() {
     setCurId(picked.nextId);
     setStep(nextStep);
     window.scrollTo(0, 0);
-  }, [step, router, extra, mode]);
+  }, [step, mode, settings.spellAfterLearn, goSummary]);
 
   /** 答案页确认（全链路 0ms 乐观切词，后台静默落库，彻底消除按空格等待半秒） */
   const confirmAnswer = useCallback((action: AnswerOutcome) => {
     if (screen !== "answer" || !cur || busy) return;
+    if (masterTimerRef.current) {
+      clearTimeout(masterTimerRef.current);
+      masterTimerRef.current = null;
+    }
+
+    // 整组拼写巩固阶段的答案页确认：直接切下一个待拼词或进入小结页
+    if (inGroupSpell) {
+      stopSpeaking();
+      setAutoPlayingEx(false);
+      if (action === "master") {
+        void submitServerRate(cur, "master");
+        counts.current.masterN++;
+        recordSummary(cur, detail, -1, true, true);
+        setMyWordIds((prev) => { if (!prev.has(cur.wordId)) return prev; const n = new Set(prev); n.delete(cur.wordId); return n; });
+      }
+      if (spellIdx + 1 >= spellQueue.length) {
+        const pending = pendingSummaryRef.current;
+        goSummary(pending?.nextPool ?? pool, pending?.nextDone ?? done, pending?.nextGoal ?? total);
+      } else {
+        setSpellIdx(spellIdx + 1);
+        setDetail(null);
+        setDetailErr("");
+        setScreen("front");
+        window.scrollTo(0, 0);
+      }
+      return;
+    }
+
     // 1. 确认标为熟词：后台提交 master，记录进小结（绿色「已标熟」），0ms 切下一词
     if (action === "master") {
       void submitServerRate(cur, "master");
@@ -592,16 +648,15 @@ function Study() {
     if (action === "pass") counts.current.know++;
 
     const isFourRound = cur.kind === "new" || !!cur.lapsed;
-    const targetStages = settings.spellAfterLearn ? 5 : 4;
     if (isFourRound) {
       if (action === "pass") {
         const nextStage = cur.stage + 1;
-        if (nextStage >= targetStages) {
+        if (nextStage >= 4) {
           void submitServerRate(cur, "know", !!cur.lapsed);
           if (cur.kind === "new") counts.current.newN++;
           else counts.current.reviewN++;
           recordSummary(cur, detail, 1);
-          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: targetStages, graduated: true } : x));
+          const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 4, graduated: true } : x));
           finishOrAdvance(nextPool, done + 1, total, cur.wordId);
         } else {
           const gap = nextGap(nextStage, step, false);
@@ -629,7 +684,7 @@ function Study() {
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
-  }, [screen, cur, busy, pool, step, done, total, detail, settings.spellAfterLearn, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance]);
+  }, [screen, cur, busy, inGroupSpell, spellIdx, spellQueue.length, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
 
   /** 顶栏星标：一键切换加入/移出「我的生词」 */
   const toggleStar = useCallback(() => {
@@ -656,7 +711,7 @@ function Study() {
     }
   }, [cur, myWordIds, toast]);
 
-  /** Del 键 / 顶栏「熟」：给按钮一个微弹绿反馈，同时进入结果页确认 */
+  /** Del 键 / 顶栏「熟」：给按钮一个微弹绿反馈；在详情页点击时展示 0.5 秒绿勾后直接切下一词 */
   const triggerMaster = useCallback(() => {
     if (!cur || busy) return;
     setMasterFlash(true);
@@ -665,8 +720,16 @@ function Study() {
       showAnswer("master");
     } else if (screen === "answer") {
       setAnswerOutcome("master");
+      if (masterTimerRef.current) clearTimeout(masterTimerRef.current);
+      const wordIdAtClick = cur.wordId;
+      masterTimerRef.current = setTimeout(() => {
+        masterTimerRef.current = null;
+        if (alive.current && curRef.current?.wordId === wordIdAtClick) {
+          confirmAnswer("master");
+        }
+      }, 500);
     }
-  }, [cur, busy, screen, showAnswer]);
+  }, [cur, busy, screen, showAnswer, confirmAnswer]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -690,9 +753,9 @@ function Study() {
   if (status === "empty") return <main className="study-wrap center" style={{ padding: 40 }}><p>{mode === "review" ? "今天没有待复习的词了" : "今天没有待学的词了"}</p><Link className="btn btn-primary" href="/home">返回首页</Link></main>;
   if (!cur) return null;
 
-  const task = taskOf(cur, !!settings.spellAfterLearn);
-  // 答案页绿点展示：首次复习答对直接给绿勾（review-pass）；其余按 4 轮进度展示
-  const isFreshReviewPass = cur.kind === "review" && !cur.lapsed && answerOutcome === "pass";
+  const task = inGroupSpell ? "spell" : taskOf(cur);
+  // 答案页绿点展示：首次复习答对或整组拼写通过直接给绿勾（review-pass）；其余按 4 轮进度展示
+  const isFreshReviewPass = (inGroupSpell || (cur.kind === "review" && !cur.lapsed)) && answerOutcome === "pass";
   const answerDots = answerOutcome === "fail"
     ? 0
     : (cur.kind === "new" || cur.lapsed)
@@ -704,9 +767,20 @@ function Study() {
       <div className="study-top">
         <Link className="bubei-back-count" href="/home" aria-label="退出学习" title="返回首页">
           <span className="bubei-back-arrow">‹</span>
-          <span className="count">{done}/{total}</span>
+          <span className="count">{inGroupSpell ? `拼写 ${spellIdx + 1}/${spellQueue.length}` : `${done}/${total}`}</span>
         </Link>
         <div className="study-top-actions">
+          {inGroupSpell && (
+            <button
+              type="button"
+              className="bubei-top-icon"
+              style={{ width: "auto", padding: "4px 10px", fontSize: 13 }}
+              onClick={() => {
+                const pending = pendingSummaryRef.current;
+                goSummary(pending?.nextPool ?? pool, pending?.nextDone ?? done, pending?.nextGoal ?? total);
+              }}
+            >跳过</button>
+          )}
           <button
             type="button"
             className={"bubei-top-icon bubei-top-star" + (myWordIds.has(cur.wordId) ? " starred" : "") + (starPop ? " pop" : "")}
