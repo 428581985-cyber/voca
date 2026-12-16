@@ -36,4 +36,5 @@
   4. 仅提交本次改动，创建 Git commit 并运行 `git push origin main`。
   5. 等待 EdgeOne Pages 自动部署，检查 `/api/health` 和 `/api/version`。
 - `/api/health` 应返回 HTTP 200 且 `ok: true`、`db: "connected"`；同时确认 `/api/version` 已更新到本次提交，不能只因旧版本健康就宣称上线成功。
+- EdgeOne 构建环境访问 Google Fonts 可能失败（`next/font` / `loader.js` 报错）；字体随项目存放在 `src/app/fonts/`，使用 `next/font/local`，不要恢复构建时在线下载字体。排查构建失败时可在已登录的控制台“构建部署 → 部署 ID → 构建日志”读取实际错误。
 - 推送失败、迁移失败或新版本未上线时，报告实际状态，不得强推覆盖远端，也不得把本地构建成功当成部署成功。

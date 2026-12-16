@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { ToastProvider } from "@/components/Toast";
 import NavTracker from "@/components/NavTracker";
@@ -7,7 +7,8 @@ import Analytics from "@/components/Analytics";
 import { siteUrl } from "@/lib/site";
 import { analyticsConfig } from "@/lib/analytics";
 
-const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-inter", display: "swap" });
+// Vendor the font so production builds and offline startup never depend on Google Fonts.
+const inter = localFont({ src: "./fonts/InterVariable.woff2", weight: "100 900", style: "normal", variable: "--font-inter", display: "swap" });
 
 const DESCRIPTION = "功能完整、免费开源的背单词网站：FSRS 间隔重复、21 本内置词库、AI 填充的词条资料、真人级发音，跑步模式熄屏也能循环听今天的词。数据完善、操作易用、无广告、不卖数据；仅中文界面，面向海外英语学习者。";
 
