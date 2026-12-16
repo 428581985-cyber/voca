@@ -70,7 +70,7 @@ function Done() {
       const target = e.target instanceof Element ? e.target : null;
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]')) return;
       const control = target?.closest('a, button, [role="button"]');
-      if (control && control !== primaryActionRef.current && control !== restActionRef.current) return;
+      if (control && control !== primaryActionRef.current && control !== restActionRef.current && e.key.toLowerCase() !== "e") return;
       const action = e.code === "Space" || e.key === " "
         ? primaryActionRef.current
         : e.key.toLowerCase() === "e"
