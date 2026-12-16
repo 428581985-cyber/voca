@@ -290,7 +290,11 @@ function Study() {
       // 复习每次进入都读取最新数量，不能被旧断点或悬停预取的队列锁成 20 个。
       const [cloudSync, reviewQueue] = await Promise.all([
         api<SyncResp>("/api/study/session").catch(() => null),
-        mode === "review" ? api<TodayResp>(url) : Promise.resolve(null),
+        mode === "review" ? api<TodayResp>(url).catch((e) => {
+          // 暂时断网时仍可接着保存的进度背；网络正常时始终使用本次最新队列。
+          if (!isRetriableRateError(e)) throw e;
+          return null;
+        }) : Promise.resolve(null),
       ]);
       if (cancelled) return;
 
