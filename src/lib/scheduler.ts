@@ -103,6 +103,9 @@ function goodStep(p: ProgressState, today: string, o: SchedulerOptions) {
   } else if (requeuedToday(p, today)) {
     stability = Math.max(c.stability, f.parameters.w[1]);
     interval = Math.max(1, Math.min(interval, f.next_interval(stability, 0)));
+  } else if (p.lastReview === today) {
+    // 同日重复检索没有跨日记忆证据，不让 FSRS 的 Good/Hard 阶梯抬高已安排的间隔。
+    interval = Math.max(1, p.interval);
   }
   return { card: c, stability, interval };
 }

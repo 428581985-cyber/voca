@@ -45,6 +45,7 @@ export const DELETE = withUser(async (_req, ctx: Params<{ id: string }>, user) =
     prisma.userWordNote.deleteMany({ where: { userId: user.id, wordId: { in: onlyHere } } }),
     // 独立进度的作用域列没有外键，不会随词库级联删除，这里显式清掉
     prisma.studyLog.deleteMany({ where: { userId: user.id, OR: [{ wordId: { in: onlyHere } }, { scope: id }] } }),
+    prisma.studyPractice.deleteMany({ where: { userId: user.id, OR: [{ wordId: { in: onlyHere } }, { scope: id }] } }),
     prisma.userCurrentWordbook.deleteMany({ where: { userId: user.id, wordbookId: id } }),
     prisma.wordbook.delete({ where: { id } }),
   ]);

@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import WordDetail from "@/components/WordDetail";
+import DifficultyBadge from "@/components/DifficultyBadge";
 import WordTokens, { PickCtx } from "@/components/WordTokens";
 import WordPeek from "@/components/WordPeek";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
@@ -10,13 +11,14 @@ import { IconSpeaker, IconTap } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { api, localToday } from "@/lib/client/api";
 import { takeStudyQueue } from "@/lib/client/prefetch";
-import { flushPendingRates, isRetriableRateError, stashPendingRate } from "@/lib/client/pending-rates";
+import { flushPendingRates, isRetriableRateError, stashPendingRate, readPendingRates, removePendingRate } from "@/lib/client/pending-rates";
 import { useMe } from "@/lib/client/useMe";
 import { onWordChanged } from "@/lib/client/word-events";
 import { useUser } from "@/components/UserContext";
 import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
-import type { ChoiceOption, WordDetail as Detail } from "@/lib/study";
-import type { RateResult } from "@/lib/scheduler";
+import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
+import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
+import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY, reviewTask } from "@/lib/study-practice";
 import "./study.css";
 
 type TaskType = "choice" | "context" | "listen" | "bare" | "blind" | "spell";
@@ -27,13 +29,14 @@ type Item = {
   display?: string | null;
   kind: "review" | "new";
   reps?: number;
+  progress?: ProgressState;
+  preview?: QueueItem["preview"];
+  practiceRated?: boolean;
   phonetic: { us: string; uk: string } | null;
   examples: string[];
   choices?: ChoiceOption[];
   /** 组内进度：新词 0→1→2→3→4(或 5 若开启新词追加默写)，复习词 0→1(过关) */
   stage: number;
-  /** 复习词分配的题型 */
-  reviewTask?: TaskType;
   /** 本次复习是否已记过一次遗忘 */
   lapsed?: boolean;
   /** 流式调度字段：是否已进入活跃学习窗口、下次可出场步数、是否已毕业/标熟 */
@@ -93,17 +96,14 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
   return { nextPool, nextId: fresh.wordId };
 }
 
-/** 三阶渐进复习 + 新词 4 轮学习（整组学完后统一进入本组拼写巩固）：
- * - 复习词（首次未遗忘）：第 1 次看词回忆 → 第 2 次盲听辨词 → 第 3 次及以上听音默写
+/** 按个人困难值开放复习题型，新词与遗忘词保留 4 轮辅助学习：
+ * - 复习词：困难值 > 5 看词例句回忆 → ≤ 5 盲听 → ≤ 3 听音默写
  * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆
  */
 function taskOf(item: Item): TaskType {
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
-    const reps = item.reps ?? 0;
-    if (reps >= 3) return "spell";
-    if (reps === 2) return "blind";
-    return "context";
+    return reviewTask(item.progress?.difficulty);
   }
   if (item.stage === 0) return hasChoices ? "choice" : "context";
   if (item.stage === 1) return "context";
@@ -133,15 +133,17 @@ function Study() {
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
   const [replayed, setReplayed] = useState(false);
-  const [frontExamples, setFrontExamples] = useState<Array<{ en: string; zh?: string }>>([]);
-  const [frontKeywords, setFrontKeywords] = useState<string[]>([]);
-  const [frontHintZh, setFrontHintZh] = useState("");
+  const [frontDetail, setFrontDetail] = useState<Detail | null>(null);
   const [exFromTop, setExFromTop] = useState<number | null>(null);
   const [autoPlayingEx, setAutoPlayingEx] = useState(false);
   const frontExRef = useRef<HTMLDivElement | null>(null);
   const alive = useRef(true);
-  const [busy, setBusy] = useState(false);
+  const busy = false;
   const cache = useRef(new Map<string, Detail>());
+  const inFlightDetails = useRef(new Map<string, Promise<Detail>>());
+  const progressCache = useRef(new Map<string, ProgressState>());
+  const rateChain = useRef<Promise<unknown>>(Promise.resolve());
+  const practiceAttempt = useRef<{ key: string; clientTs: string; passed: boolean; delta: number } | null>(null);
   const counts = useRef({ know: 0, all: 0, newN: 0, reviewN: 0, masterN: 0 });
   const summaryRef = useRef<Array<{
     spelling: string;
@@ -168,6 +170,7 @@ function Study() {
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completedRef = useRef(false);
   const answerEnteredAtRef = useRef(0);
+  const answerRequestRef = useRef(0);
   const undoSnapRef = useRef<{
     pool: Item[];
     curId: string | null;
@@ -180,10 +183,17 @@ function Study() {
     prevCounts: typeof counts.current;
     prevSummary: typeof summaryRef.current;
     hadServerSubmit: boolean;
+    practice: typeof practiceAttempt.current;
   } | null>(null);
   const cur = inGroupSpell ? spellQueue[spellIdx] : (curId ? pool.find((x) => x.wordId === curId) : undefined);
+  const poolRef = useRef(pool);
+  poolRef.current = pool;
   const curRef = useRef(cur);
   curRef.current = cur;
+  const frontView = (cur && frontDetail?.spelling === cur.spelling ? frontDetail.view : null) ?? cur?.preview;
+  const frontExamples = cur?.preview?.examples.length ? cur.preview.examples : (frontView?.examples ?? cur?.examples.map((en) => ({ en })) ?? []);
+  const frontKeywords = (frontView?.meanings.flatMap((m) => m.senses.map((s) => s.zh)).join("，") ?? "").split(/[，,；;、（）()…\s]+/).map((s) => s.trim()).filter((s) => s.length >= 2 && s.length <= 8);
+  const frontHintZh = frontView?.meanings.slice(0, 2).map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 2).map((s) => s.zh).join("，")}`).join("；") || frontView?.core || "";
   const bookRef = useRef<string | null>(null);
   const refillingRef = useRef(false);
   const exhaustedRef = useRef(false);
@@ -199,9 +209,18 @@ function Study() {
   const fetchDetail = useCallback(async (spelling: string) => {
     const hit = cache.current.get(spelling);
     if (hit) return hit;
-    const d = await api<Detail>(`/api/words/${encodeURIComponent(spelling)}?date=${localToday()}${bookRef.current ? `&book=${bookRef.current}` : ""}`);
-    cache.current.set(spelling, d);
-    return d;
+    const pending = inFlightDetails.current.get(spelling);
+    if (pending) return pending;
+    const request = api<Detail>(`/api/words/${encodeURIComponent(spelling)}?date=${localToday()}${bookRef.current ? `&book=${bookRef.current}` : ""}`).then((d) => {
+      const progress = progressCache.current.get(d.id);
+      const first = poolRef.current.find((it) => it.wordId === d.id)?.preview?.examples[0];
+      const view = first ? { ...d.view, examples: [first, ...d.view.examples.filter((e) => e.en !== first.en)] } : d.view;
+      const merged = { ...d, view, ...(progress ? { progress } : {}) };
+      cache.current.set(spelling, merged);
+      return merged;
+    }).finally(() => { inFlightDetails.current.delete(spelling); });
+    inFlightDetails.current.set(spelling, request);
+    return request;
   }, []);
 
   useEffect(() => {
@@ -297,7 +316,6 @@ function Study() {
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;
       if (!r.items.length) { setStatus("empty"); return; }
-      const tasks: TaskType[] = ["context", "listen", "choice"];
       let carryItems: Item[] = [];
       let carryMap: Record<string, { stage: number; lapsed?: boolean }> = {};
       if (mode !== "review") {
@@ -326,13 +344,12 @@ function Study() {
       const seenIds = new Set(carryItems.map((x) => x.wordId));
       const fetched: Item[] = r.items
         .filter((it) => !seenIds.has(it.wordId))
-        .map((it, i) => {
+        .map((it) => {
           const saved = carryMap[it.wordId];
           return {
             ...it,
             stage: saved ? Math.min(3, saved.stage) : 0,
             lapsed: saved?.lapsed,
-            reviewTask: it.kind === "review" ? tasks[i % tasks.length] : undefined,
             active: !!saved,
             dueAt: 0,
             graduated: false,
@@ -436,27 +453,13 @@ function Study() {
   }, []);
 
   useEffect(() => {
-    if (!cur) { setFrontExamples([]); setFrontKeywords([]); setFrontHintZh(""); return; }
+    if (!cur) return;
     let on = true;
     const hit = cache.current.get(cur.spelling);
-    const extractKw = (d?: Detail) => {
-      if (!d) return [];
-      const raw = d.view.meanings.flatMap((m) => m.senses.map((s) => s.zh)).join("，");
-      return raw.split(/[，,；;、（）()…\s]+/).map((s) => s.trim()).filter((s) => s.length >= 2 && s.length <= 8);
-    };
-    const extractHint = (d?: Detail) => {
-      if (!d) return "";
-      const lines = d.view.meanings.slice(0, 2).map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 2).map((s) => s.zh).join("，")}`);
-      return lines.join("；") || d.view.core || "";
-    };
-    setFrontExamples(hit?.view.examples.length ? hit.view.examples.map((e) => ({ en: e.en, zh: e.zh })) : cur.examples.map((en) => ({ en })));
-    setFrontKeywords(extractKw(hit));
-    setFrontHintZh(extractHint(hit));
+    setFrontDetail(hit ?? null);
     fetchDetail(cur.spelling).then((d) => {
       if (!on) return;
-      if (d.view.examples.length) setFrontExamples(d.view.examples.map((e) => ({ en: e.en, zh: e.zh })));
-      setFrontKeywords(extractKw(d));
-      setFrontHintZh(extractHint(d));
+      setFrontDetail(d);
     }).catch(() => {});
     return () => { on = false; };
   }, [cur, fetchDetail]);
@@ -469,7 +472,7 @@ function Study() {
       ...remaining.filter((x) => x.wordId === curId),
       ...remaining.filter((x) => x.wordId !== curId && x.active).sort((a, b) => a.dueAt - b.dueAt),
       ...remaining.filter((x) => !x.active),
-    ].slice(0, 4);
+    ].slice(0, ACTIVE_WINDOW + 3);
     const wordsToPreload = upcoming.flatMap((it) => [it.spelling, ...(it.choices?.map((c) => c.word) ?? [])]);
     preloadAudio(wordsToPreload, [], vk);
     upcoming.forEach((it) => {
@@ -489,18 +492,76 @@ function Study() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.wordId, cur?.stage, step, screen, meLoading, inGroupSpell]);
 
-  const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false): Promise<{ nextInterval?: number } | null> => {
-    const body = { wordId: item.wordId, result: r, date: localToday(), clientTs: `${item.wordId}-${Date.now()}`, wordbookId: bookRef.current ?? undefined, ...(lapsed ? { lapsed: true } : {}) };
-    let res: { nextInterval?: number } | null = null;
-    try {
-      res = await api<{ nextInterval?: number }>("/api/study/rate", { method: "POST", json: body });
-    } catch (e) {
-      if (isRetriableRateError(e) && userId) stashPendingRate(userId, body);
-      else toast(`保存失败：${(e as Error).message}`);
-    }
-    cache.current.delete(item.spelling);
-    return res;
+  type RateResponse = { nextInterval?: number; progress: ProgressState; labels: Detail["labels"] };
+  const sendRate = useCallback((body: object): Promise<RateResponse | null> => {
+    // 先持久化，再后台发送；快速退出或刷新时，尚未发出的练习也能按原顺序补交。
+    const serialized = JSON.stringify(body);
+    if (userId) stashPendingRate(userId, body);
+    const persisted = userId && readPendingRates(userId).some((x) => JSON.stringify(x) === serialized);
+    const request = rateChain.current.then(async () => {
+      try {
+        if (persisted && userId && JSON.stringify(readPendingRates(userId)[0]) !== serialized) return null;
+        const result = await api<RateResponse>("/api/study/rate", { method: "POST", json: body });
+        if (userId) removePendingRate(userId, body);
+        return result;
+      } catch (e) {
+        if (!isRetriableRateError(e)) { if (userId) removePendingRate(userId, body); toast(`保存失败：${(e as Error).message}`); }
+        return null;
+      }
+    });
+    rateChain.current = request;
+    return request;
   }, [toast, userId]);
+
+  const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false) => {
+    const res = await sendRate({ wordId: item.wordId, result: r, date: localToday(), clientTs: crypto.randomUUID(), wordbookId: bookRef.current ?? undefined, practiceRated: !!item.practiceRated, ...(lapsed ? { lapsed: true } : {}) });
+    if (res) {
+      const latest = progressCache.current.get(item.wordId);
+      const progress = latest?.difficulty != null && r !== "reset" ? { ...res.progress, difficulty: latest.difficulty } : res.progress;
+      progressCache.current.set(item.wordId, progress);
+      const hit = cache.current.get(item.spelling);
+      if (hit) cache.current.set(item.spelling, { ...hit, progress, labels: res.labels });
+    }
+    return res;
+  }, [sendRate]);
+
+  const recordPractice = useCallback((passed: boolean) => {
+    const item = curRef.current;
+    if (!item) return;
+    const key = `${item.wordId}:${step}:${spellIdx}:${spellRound}:${inGroupSpell}`;
+    const previous = practiceAttempt.current?.key === key ? practiceAttempt.current : null;
+    if (previous && (!previous.passed || passed)) return;
+    const p = progressCache.current.get(item.wordId) ?? item.progress ?? cache.current.get(item.spelling)?.progress ?? { ...NEW_PROGRESS };
+    const before = p.difficulty ?? INITIAL_DIFFICULTY;
+    const difficulty = previous ? correctPracticeDifficulty(before, previous.delta) : practiceDifficulty(before, passed);
+    const progress = { ...p, difficulty };
+    const clientTs = previous?.clientTs ?? crypto.randomUUID();
+    practiceAttempt.current = { key, clientTs, passed, delta: (previous?.delta ?? 0) + difficulty - before };
+    progressCache.current.set(item.wordId, progress);
+    const updateItem = (x: Item) => x.wordId === item.wordId ? { ...x, progress, practiceRated: true } : x;
+    setPool((prev) => prev.map(updateItem));
+    setSpellQueue((prev) => prev.map(updateItem));
+    const hit = cache.current.get(item.spelling);
+    if (hit) cache.current.set(item.spelling, { ...hit, progress });
+    setDetail((d) => d?.id === item.wordId ? { ...d, progress } : d);
+    void sendRate({ wordId: item.wordId, result: passed ? "know" : "fuzzy", practice: true, date: localToday(), clientTs, wordbookId: bookRef.current ?? undefined }).then((res) => {
+      // 只有没有更新作答时才采用服务端值，防止较慢的响应盖掉刚点的「记错了」。
+      if (!res || progressCache.current.get(item.wordId) !== progress) return;
+      progressCache.current.set(item.wordId, res.progress);
+      const latest = cache.current.get(item.spelling);
+      if (latest) cache.current.set(item.spelling, { ...latest, progress: res.progress });
+      if (!alive.current) return;
+      const sync = (x: Item) => x.wordId === item.wordId ? { ...x, progress: res.progress } : x;
+      setPool((prev) => prev.map(sync));
+      setSpellQueue((prev) => prev.map(sync));
+      setDetail((d) => d?.id === item.wordId ? { ...d, progress: res.progress } : d);
+    });
+  }, [step, spellIdx, spellRound, inGroupSpell, sendRate]);
+
+  const markWrong = useCallback(() => {
+    recordPractice(false);
+    setAnswerOutcome("fail");
+  }, [recordPractice]);
 
   const recordSummary = useCallback((item: Item, d: Detail | null, nextInterval?: number, mastered = false, manualMaster = false) => {
     const isMastered = mastered || manualMaster || nextInterval === -1;
@@ -538,6 +599,26 @@ function Study() {
   const showAnswer = useCallback(async (outcome: AnswerOutcome) => {
     if (screen !== "front" || !cur) return;
     const forWord = cur.spelling;
+    const requestId = ++answerRequestRef.current;
+    if (outcome !== "master") recordPractice(outcome === "pass");
+    const hit = cache.current.get(forWord);
+    const progress = progressCache.current.get(cur.wordId) ?? cur.progress ?? { ...NEW_PROGRESS };
+    const preview: Detail | null = hit ?? (cur.preview ? {
+      id: cur.wordId, spelling: forWord, display: cur.display ?? null, view: cur.preview,
+      aiAvailable: [], freq: { frq: null, bnc: null, collins: null, oxford: false, tags: [] }, categories: [],
+      status: cur.kind === "new" ? "new" : "learning", progress, labels: { know: cur.kind === "new" || cur.lapsed ? "1 天后" : "", fuzzy: "今日再见" },
+      note: null, history: [], bookId: bookRef.current, bookName: null, bookIsCurrent: true, ownProgress: false,
+    } : null);
+    setDetail(preview);
+    const playAnswer = (d: Detail) => {
+      const firstExEn = d.view.examples[0]?.en?.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s*\([^)]*\)/g, "").trim();
+      speakSequence(d.spelling, firstExEn ? [firstExEn] : [], voiceKeyOf(settings.accent, settings.voice), 350, {
+        onSentenceStart: () => { if (alive.current && answerRequestRef.current === requestId) setAutoPlayingEx(true); },
+        onSentenceEnd: () => { if (alive.current && answerRequestRef.current === requestId) setAutoPlayingEx(false); },
+      });
+    };
+    setAutoPlayingEx(false);
+    if (preview) playAnswer(preview);
     const rect = frontExRef.current?.getBoundingClientRect();
     setExFromTop(rect ? rect.top : null);
     answerEnteredAtRef.current = Date.now();
@@ -547,19 +628,13 @@ function Study() {
     window.scrollTo(0, 0);
     try {
       const d = await fetchDetail(forWord);
-      if (!alive.current || forWord !== curRef.current?.spelling) return;
+      if (!alive.current || answerRequestRef.current !== requestId || forWord !== curRef.current?.spelling) return;
       setDetail(d);
-      setAutoPlayingEx(false);
-      // 进入答案页默认先读单词，停顿 350ms 后自动播第一条例句并点亮声波标志
-      const firstExEn = d.view.examples[0]?.en?.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s*\([^)]*\)/g, "").trim();
-      speakSequence(d.spelling, firstExEn ? [firstExEn] : [], voiceKeyOf(settings.accent, settings.voice), 350, {
-        onSentenceStart: () => { if (alive.current && curRef.current?.spelling === forWord) setAutoPlayingEx(true); },
-        onSentenceEnd: () => { if (alive.current) setAutoPlayingEx(false); },
-      });
+      if (!preview) playAnswer(d);
     } catch (e) {
-      if (alive.current) setDetailErr((e as Error).message || "加载失败");
+      if (alive.current && answerRequestRef.current === requestId && !preview) setDetailErr((e as Error).message || "加载失败");
     }
-  }, [screen, cur, fetchDetail, settings]);
+  }, [screen, cur, fetchDetail, settings, recordPractice]);
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
     completedRef.current = true;
@@ -602,6 +677,11 @@ function Study() {
   }, [router, extra, mode]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
+    answerRequestRef.current++;
+    nextPool = nextPool.map((it) => {
+      const progress = progressCache.current.get(it.wordId);
+      return progress ? { ...it, progress, practiceRated: true } : it;
+    });
     stopSpeaking();
     setAutoPlayingEx(false);
     if (!alive.current) return;
@@ -659,7 +739,7 @@ function Study() {
     setCurId(picked.nextId);
     setStep(nextStep);
     window.scrollTo(0, 0);
-  }, [step, mode, settings.spellAfterLearn, goSummary]);
+  }, [step, mode, extra, settings.spellAfterLearn, goSummary]);
 
   /** 答案页确认（全链路 0ms 乐观切词，后台静默落库，彻底消除按空格等待半秒） */
   const confirmAnswer = useCallback((action: AnswerOutcome) => {
@@ -727,6 +807,7 @@ function Study() {
       prevCounts: { ...counts.current },
       prevSummary: [...summaryRef.current],
       hadServerSubmit: willSubmitServer,
+      practice: practiceAttempt.current ? { ...practiceAttempt.current } : null,
     };
     setCanUndo(true);
 
@@ -783,11 +864,12 @@ function Study() {
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
-  }, [screen, cur, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
+  }, [screen, cur, curId, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
 
   /** 拼写页「回车二连击」直接切下一词（不跳详情页，手机端保持 input 挂载、软键盘全程不收起） */
   const advanceSpellInPlace = useCallback((firstTryPass: boolean) => {
     if (!cur || busy) return;
+    recordPractice(firstTryPass);
     stopSpeaking();
     setAutoPlayingEx(false);
 
@@ -824,7 +906,7 @@ function Study() {
       counts.current.know++;
       const cachedDetail = cache.current.get(cur.spelling) ?? null;
       const estDays = estimateNextDays(cur, cachedDetail);
-      void submitServerRate(cur, "know");
+      void submitServerRate({ ...cur, practiceRated: true }, "know");
       counts.current.reviewN++;
       recordSummary(cur, cachedDetail, estDays, estDays === -1);
       const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));
@@ -834,7 +916,7 @@ function Study() {
       const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: 0, lapsed: true, dueAt: step + 1 + gap } : x));
       finishOrAdvance(nextPool, done, total, cur.wordId);
     }
-  }, [cur, busy, inGroupSpell, spellPassed, spellIdx, pool, done, total, step, goSummary, estimateNextDays, submitServerRate, recordSummary, finishOrAdvance]);
+  }, [cur, busy, inGroupSpell, spellPassed, spellIdx, pool, done, total, step, goSummary, estimateNextDays, submitServerRate, recordSummary, finishOrAdvance, recordPractice]);
 
   /** 撤回上一次「下一词」操作：0ms 回到上一词详情页（可顺手点「记错了」），Alt+空格 / 顶栏 ↩ / 手机右滑触发 */
   const triggerUndo = useCallback(() => {
@@ -857,6 +939,7 @@ function Study() {
       void submitServerRate(snap.prevWord, "reset");
     }
     counts.current = { ...snap.prevCounts };
+    practiceAttempt.current = snap.practice;
     summaryRef.current = [...snap.prevSummary];
     setPool(snap.pool);
     setCurId(snap.curId);
@@ -936,13 +1019,13 @@ function Study() {
           confirmAnswer(answerOutcome);
         } else if (k === "e" && answerOutcome !== "fail") {
           e.preventDefault();
-          setAnswerOutcome("fail");
+          markWrong();
         }
       }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, settings.accent, settings.voice]);
+  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, settings.accent, settings.voice, markWrong]);
 
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
@@ -1131,7 +1214,7 @@ function Study() {
                     holdTone="undo"
                     holdEnabled={canUndo && !inGroupSpell}
                     disabled={busy}
-                    onTap={() => setAnswerOutcome("fail")}
+                    onTap={markWrong}
                     onHold={triggerUndo}
                   />
                 )}
@@ -1224,7 +1307,7 @@ function ChoiceCard({
       if (revealTimer.current) clearTimeout(revealTimer.current);
       revealTimer.current = setTimeout(() => {
         revealTimer.current = null;
-        onDone(true);
+        onDone(wrongIdx.length === 0);
       }, 500);
       return;
     }
@@ -1555,6 +1638,7 @@ function RecallCard({
       <div className="front-top">
         <div className="bubei-word-row">
           <div className="spelling-lg">{item.display ?? item.spelling}</div>
+          <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
           {showDots && (
             <div className="bubei-dots" aria-hidden>
               <i className={activeDots >= 4 ? "on" : ""} />
@@ -1638,7 +1722,7 @@ function RecallCard({
   );
 }
 
-/** 第 2 次复习题型：盲听辨词（隐藏拼写、自动播发音、可点「看拼写」降级） */
+/** 个人困难值足够低时开放盲听；提示放在底部操作区上方。 */
 function BlindListenCard({
   item,
   accent,
@@ -1685,7 +1769,7 @@ function BlindListenCard({
   const ipa = item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "";
 
   return (
-    <div className="front">
+    <div className="front blind-front">
       <div className="front-top">
         {revealed ? (
           <div className="bubei-word-row">
@@ -1700,7 +1784,6 @@ function BlindListenCard({
               aria-label="播放发音"
             >
               <span className="bubei-listen-ico"><IconSpeaker /></span>
-              <span className="bubei-listen-waves" aria-hidden><i /><i /><i /></span>
             </button>
           </div>
         )}
@@ -1709,15 +1792,15 @@ function BlindListenCard({
             <span className="spk-ico"><IconSpeaker /></span>
             {ipa && <span className="ipa">{ipa}</span>}
           </button>
-          {!revealed && (
-            <button type="button" className="spell-peek-btn" onClick={() => setRevealed(true)}>
-              偷看拼写
-            </button>
-          )}
         </div>
         <p className="bubei-choice-sub">听发音回想词义（按 R 重播）</p>
       </div>
 
+      <div className="blind-hint-area">
+        <button type="button" className={"spell-bulb-btn" + (revealed ? " on" : "")} aria-pressed={revealed} onClick={() => setRevealed((v) => !v)}>
+          {revealed ? "收起提示" : "提示"}
+        </button>
+      </div>
       <div className="rate-bar">
         <div className="inner">
           <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true)} onHold={onMaster} />

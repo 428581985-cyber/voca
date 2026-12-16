@@ -16,6 +16,14 @@ export function isRetriableRateError(e: unknown): boolean {
 }
 export function stashPendingRate(userId: string, body: unknown) { writePendingRates(userId, [...readPendingRates(userId), body]); }
 
+/** 认识与「记错了」共用题目标识，但结果不同：只摘掉实际成功发送的那一条。 */
+export function removePendingRate(userId: string, body: unknown) {
+  const pending = readPendingRates(userId);
+  const serialized = JSON.stringify(body);
+  const index = pending.findIndex((x) => JSON.stringify(x) === serialized);
+  if (index >= 0) { pending.splice(index, 1); writePendingRates(userId, pending); }
+}
+
 /** 恢复后按存入顺序逐条补交（审计 F180 / F037）：4xx 丢掉；网络 / 5xx 停下，剩下的留到下次 */
 export async function flushPendingRates(userId: string): Promise<void> {
   try { localStorage.removeItem("aiword.pendingRates"); } catch { /* ignore */ } // 旧版不分用户的 key，无法归属，直接清掉
@@ -23,6 +31,6 @@ export async function flushPendingRates(userId: string): Promise<void> {
     try { await api("/api/study/rate", { method: "POST", json: item }); }
     catch (e) { if (isRetriableRateError(e)) break; }
     // 逐条从暂存里摘掉：整体覆盖会把补交期间新写入的打分一起丢掉
-    writePendingRates(userId, readPendingRates(userId).filter((x) => (x as { clientTs?: string }).clientTs !== (item as { clientTs?: string }).clientTs));
+    removePendingRate(userId, item);
   }
 }

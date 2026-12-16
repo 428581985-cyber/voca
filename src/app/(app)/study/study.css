@@ -80,7 +80,7 @@ body{overscroll-behavior:none}
 .bubei-choice-sub{margin:16px 0 0;padding:0 16px;font-size:13px;color:var(--faint)}
 .bubei-listen-head{display:flex;align-items:center;gap:12px}
 .bubei-listen-bar{
-  position:relative;display:inline-flex;align-items:center;
+  position:relative;display:inline-flex;align-items:center;justify-content:center;gap:12px;
   min-width:96px;height:54px;padding:0;
   border-radius:12px;border:0;
   background:linear-gradient(90deg,rgba(255,255,255,.11),rgba(255,255,255,.04));
@@ -95,6 +95,20 @@ body{overscroll-behavior:none}
 .bubei-listen-bar:hover{background:linear-gradient(90deg,rgba(255,255,255,.16),rgba(255,255,255,.06))}
 .bubei-listen-bar.playing{color:#4db89c}
 .bubei-listen-bar svg{width:28px;height:28px}
+.bubei-listen-ico{display:flex;align-items:center;justify-content:center}
+.bubei-ipa-btn{
+  appearance:none;display:inline-flex;align-items:center;gap:8px;
+  border:0;background:transparent;padding:2px 0;color:var(--muted);
+  font:inherit;cursor:pointer;
+}
+.bubei-ipa-btn:hover{color:var(--text)}
+.bubei-ipa-btn:focus-visible{outline:2px solid var(--muted);outline-offset:4px;border-radius:4px}
+.blind-front .front-top{text-align:center}
+.blind-front .bubei-listen-head{justify-content:center;height:80px}
+.blind-front .bubei-listen-bar{width:80px;min-width:80px;height:64px}
+.blind-front .bubei-word-row{justify-content:center}
+.blind-front .bubei-ipa-row{display:flex;justify-content:center;margin-top:14px}
+.blind-hint-area{margin-top:auto;display:flex;justify-content:center;padding:24px 0 4px}
 
 /* 从听音辨义进入答案页的单词显现动画 */
 .word-reveal{animation:word-reveal .34s cubic-bezier(.22,1,.36,1) both}
@@ -539,6 +553,7 @@ body{overscroll-behavior:none}
   padding:2px 8px;margin-top:8px;white-space:nowrap;
   font-variant-numeric:tabular-nums;
 }
+.bubei-leech-pill.difficulty-normal{color:var(--muted);background:transparent;border-color:rgba(128,128,128,.25)}
 .bubei-top-undo{display:inline-flex!important;align-items:center;justify-content:center}
 .bubei-top-undo svg{width:16px;height:16px}
 .bubei-top-undo.pop{animation:undo-pop .25s ease}

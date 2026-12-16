@@ -19,6 +19,7 @@ import { wordCategories } from "./categories-db";
 import type { WordCategory } from "./categories";
 import { hasLocked, lockedOf, withoutLocked, type LockedBlocks } from "./locked";
 import { createDetailQuota } from "./detail-quota";
+import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY } from "./study-practice";
 
 /** ---------- 通用查询 ---------- */
 
@@ -314,7 +315,7 @@ export type RateOutcome = Awaited<ReturnType<typeof rateWord>>;
  * 单词列表的「加进度」靠它先拿到结果本地显示，撤销期过后再用同一个 clientTs 真正提交。
  * scope 是进度作用域（见 scopeOfBook）：读写哪一套进度、守卫看哪一套记录，都只在这个作用域里
  */
-export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false) {
+export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, practiceRated = false) {
   const opts = await schedulerOptions();
   // 「今天」一律按客户端本地日期存的 study_date 算，不用服务器 UTC 时刻（审计 F035）
   const studyDate = toDate(today)!;
@@ -351,6 +352,8 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
       }
       const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed });
       const p = outcome.progress;
+      // 检索题已经逐次更新了个人难度；毕业只更新 FSRS 的稳定性、间隔和次数。
+      if (practiceRated && (result === "know" || result === "fuzzy" || result === "reset") && existing?.difficulty != null) p.difficulty = existing.difficulty;
       if (!preview) {
         const fields = { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: toDate(p.dueDate), lastReview: toDate(p.lastReview) };
         await tx.userWordProgress.upsert({ where: { userId_wordId_scope: { userId, wordId, scope } }, create: { userId, wordId, scope, ...fields }, update: fields });
@@ -382,6 +385,37 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
 
 /** 批量打分里每个词的结果：字段与 rateWord 的返回值同义（加进度的预览靠它按词刷新各行） */
 export type BatchRateItem = { wordId: string; progress: ProgressState; nextInterval: number; duplicate: boolean; skipped: string | null };
+
+/** 每题立即保存个人难度。同一题可从认识纠正为记错，网络重试不会重复计分。 */
+export async function ratePractice(userId: string, wordId: string, passed: boolean, today: string, clientTs: string, scope: Scope) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${wordId}:${scope}`}))`;
+    const existing = await tx.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId, wordId, scope } } });
+    const p = toProgressState(existing);
+    const dup = await tx.studyPractice.findUnique({ where: { userId_clientTs: { userId, clientTs } } });
+    if (dup && (dup.wordId !== wordId || dup.scope !== scope)) throw new ApiError(400, "练习标识不匹配", "practice_conflict");
+    if (p.status === "mastered" || p.status === "removed" || (p.lastReview && p.lastReview > today) || (dup && (dup.result === "fuzzy" || passed))) {
+      return { progress: p, nextInterval: p.interval, requeueToday: false };
+    }
+    const before = p.difficulty ?? INITIAL_DIFFICULTY;
+    p.difficulty = dup ? correctPracticeDifficulty(before, dup.difficultyDelta) : practiceDifficulty(before, passed);
+    await tx.userWordProgress.upsert({
+      where: { userId_wordId_scope: { userId, wordId, scope } },
+      create: { userId, wordId, scope, difficulty: p.difficulty },
+      update: { difficulty: p.difficulty },
+    });
+    const data = { result: passed ? "know" as const : "fuzzy" as const, difficultyDelta: (dup?.difficultyDelta ?? 0) + p.difficulty - before };
+    await tx.studyPractice.upsert({
+      where: { userId_clientTs: { userId, clientTs } },
+      create: { userId, wordId, scope, clientTs, studyDate: toDate(today)!, ...data },
+      update: data,
+    });
+    return { progress: p, nextInterval: p.interval, requeueToday: false };
+  }).catch((e: unknown) => {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new ApiError(404, "词条不存在或已被删除", "word_not_found");
+    throw e;
+  });
+}
 
 /**
  * 单词列表的批量操作（3.3.5）：重新记 / 加进度 / 已掌握 / 移出，一次最多 500 个词。
@@ -457,9 +491,9 @@ export async function rateWordsBatch(userId: string, wordIds: string[], result: 
 
 /** ---------- 今日队列（3.2.1 / 3.2.3 / 开发计划 6） ---------- */
 
-/** 今日队列里的一项：卡片正面只要音标与例句英文，答案页另取详情 */
+/** 今日队列携带个人进度、基础释义和首条例句，完整详情在后台预取。 */
 export type ChoiceOption = { word: string; pos: string; zh: string; correct: boolean };
-export type QueueItem = { wordId: string; spelling: string; display: string | null; kind: "review" | "new"; reps?: number; phonetic: { us: string; uk: string } | null; examples: string[]; choices?: ChoiceOption[] };
+export type QueueItem = { wordId: string; spelling: string; display: string | null; kind: "review" | "new"; reps?: number; progress?: ProgressState; preview?: WordView; phonetic: { us: string; uk: string } | null; examples: string[]; choices?: ChoiceOption[] };
 
 const cleanChoiceZh = (s: string) => s.replace(/\[[^\]]*\]\s*/g, "").replace(/【[^】]*】\s*/g, "").replace(/,\s*/g, "，").replace(/;\s*/g, "；").split(/[；]+/).map((x) => x.trim()).filter(Boolean).slice(0, 2).join("；");
 
@@ -557,7 +591,12 @@ async function attachChoices(items: QueueItem[], rawWords: Map<string, { transla
 }
 /** 队列只取音标与例句两列（AI_CARD_SELECT），所以这里的 AI 行是窄类型 */
 type AiCardRow = { phoneticUs: string | null; phoneticUk: string | null; examples: Prisma.JsonValue };
-const cardOf = (w: DictPart & WordAiRelations<AiCardRow>, pref: AiPreference) => { const p = pickAi(w, pref); const v = wordView(w, p?.row, p?.provider ?? null); return { phonetic: v.phonetic, examples: v.examples.map((e) => e.en) }; };
+const cardOf = (w: DictPart & WordAiRelations<AiCardRow>, pref: AiPreference) => {
+  const p = pickAi(w, pref);
+  const v = wordView(w, p?.row, p?.provider ?? null);
+  const preview = { ...v, examples: v.examples.slice(0, 1) };
+  return { phonetic: v.phonetic, examples: preview.examples.map((e) => e.en), preview };
+};
 
 function shuffle<T>(arr: T[]): T[] {
   const a = arr.slice();
@@ -565,7 +604,6 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-/** 队列里带例句的卡片数：与学习页的详情预取深度（idx..idx+3）对齐 */
 /** 智能分组尾数合并：如果剩余词只比一组多出一点（≤30% 或 ≤4 词，如 20 词一组但剩 23 词），直接并入本组 */
 function smartGroupGoal(remaining: number, groupSize: number): number {
   if (remaining <= groupSize) return remaining;
@@ -573,9 +611,6 @@ function smartGroupGoal(remaining: number, groupSize: number): number {
   if (remaining - groupSize <= tailTolerance) return remaining;
   return groupSize;
 }
-
-const QUEUE_EXAMPLES = 4;
-
 /**
  * 今日队列。`statsOnly` 只算首页要的那几个数字，不把词取回来（性能优化 P1-6）：
  * 首页只显示「待学新词 / 待复习 / 今日已完成」，但原来要把整条队列（含每个词的音标、例句）都算出来，
@@ -712,10 +747,18 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     }
   }
   let items: QueueItem[] = [
-    ...(mode === "learn" ? [] : reviewsRaw.map((r) => ({ wordId: r.wordId, spelling: r.word.spelling, display: r.word.display, kind: "review" as const, reps: r.reps, ...cardOf(r.word, settings.aiProvider) }))),
+    ...(mode === "learn" ? [] : reviewsRaw.map((r) => ({ wordId: r.wordId, spelling: r.word.spelling, display: r.word.display, kind: "review" as const, reps: r.reps, progress: toProgressState(r), ...cardOf(r.word, settings.aiProvider) }))),
     ...(mode === "review" ? [] : newsRaw.map((n) => ({ wordId: n.wordId, spelling: n.word.spelling, display: n.word.display, kind: "new" as const, ...cardOf(n.word, settings.aiProvider) }))),
   ];
   if (!opts.statsOnly && effectivePoolSize > 0) items = items.slice(0, effectivePoolSize);
+
+  // 新词也可能已做过题内练习但尚未毕业，恢复其个人困难值。
+  const newIds = items.filter((it) => it.kind === "new").map((it) => it.wordId);
+  if (newIds.length) {
+    const practiceProgress = await prisma.userWordProgress.findMany({ where: { userId, scope, wordId: { in: newIds } } });
+    const byWord = new Map(practiceProgress.map((p) => [p.wordId, toProgressState(p)]));
+    items = items.map((it) => it.kind === "new" ? { ...it, progress: byWord.get(it.wordId) ?? { ...NEW_PROGRESS } } : it);
+  }
 
   if (!opts.statsOnly && items.length) {
     const rawMap = new Map<string, { translation?: string | null }>();
@@ -723,7 +766,6 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     for (const n of newsRaw) rawMap.set(n.wordId, { translation: n.word.translation });
     await attachChoices(items, rawMap, bookId);
   }
-  for (let i = QUEUE_EXAMPLES; i < items.length; i++) items[i].examples = [];
 
   // 已在今天进入过队列但打了「模糊(今日)」的词也会再次出现：由客户端重排，这里不重复计算
   return {
@@ -1105,6 +1147,7 @@ export async function removeFromWordbook(userId: string, wordbookId: string, wor
     await tx.userWordProgress.deleteMany({ where: mine });
     await tx.userWordNote.deleteMany({ where: { userId, wordId: { in: onlyHere } } });
     await tx.studyLog.deleteMany({ where: mine });
+    await tx.studyPractice.deleteMany({ where: mine });
     await tx.wordbookBookmark.deleteMany({ where: { wordbookId, wordId: { in: ids } } });
     return { removed: r.count, clearedWords: onlyHere.length };
   });
@@ -1114,7 +1157,7 @@ export const wordbookInclude = Prisma.validator<Prisma.WordbookDefaultArgs>()({ 
 
 /** 导出：词库、进度、备注、日志 */
 export async function exportUserData(userId: string) {
-  const [user, wordbooks, progress, notes, logs, feedback, bookmarks, bookSettings, settings, currentId] = await Promise.all([
+  const [user, wordbooks, progress, notes, logs, feedback, bookmarks, bookSettings, settings, currentId, practice] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { email: true, createdAt: true } }),
     prisma.wordbook.findMany({ where: { ownerId: userId }, include: { words: { include: { word: { select: { spelling: true } } }, orderBy: { sortOrder: "asc" } } } }),
     prisma.userWordProgress.findMany({ where: { userId }, include: { word: { select: { spelling: true } } } }),
@@ -1125,6 +1168,7 @@ export async function exportUserData(userId: string) {
     prisma.userWordbookSetting.findMany({ where: { userId }, include: { wordbook: { select: { name: true } } } }),
     getSettings(userId),
     getCurrentWordbookId(userId),
+    prisma.studyPractice.findMany({ where: { userId }, include: { word: { select: { spelling: true } } }, orderBy: { studyDate: "asc" } }),
   ]);
   const currentBook = currentId ? await prisma.wordbook.findUnique({ where: { id: currentId }, select: { name: true } }) : null;
   // 独立进度的行标上词库名（全局的为 null）；词库已删但行还在的极端情况写 id
@@ -1139,6 +1183,7 @@ export async function exportUserData(userId: string) {
     progress: progress.map((p) => ({ word: p.word.spelling, wordbook: scopeName(p.scope), interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: fromDate(p.dueDate), lastReview: fromDate(p.lastReview) })),
     notes: notes.map((n) => ({ word: n.word.spelling, note: n.note, updatedAt: n.updatedAt })),
     studyLog: logs.map((l) => ({ word: l.word.spelling, wordbook: scopeName(l.scope), result: l.result, nextInterval: l.nextInterval, studyDate: fromDate(l.studyDate), studiedAt: l.studiedAt })),
+    practice: practice.map((p) => ({ word: p.word.spelling, wordbook: scopeName(p.scope), result: p.result, difficultyDelta: p.difficultyDelta, studyDate: fromDate(p.studyDate) })),
     ownProgress: bookSettings.filter((s) => s.ownProgress).map((s) => s.wordbook.name),
     feedback: feedback.map((f) => ({ word: f.word.spelling, content: f.content, createdAt: f.createdAt })),
     bookmarks: bookmarks.map((b) => ({ wordbook: b.wordbook.name, word: b.word.spelling, filter: b.filter, q: b.q, sort: b.sort, mode: b.mode, updatedAt: b.updatedAt })),

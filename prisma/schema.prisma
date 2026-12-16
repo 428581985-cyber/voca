@@ -90,6 +90,7 @@ model User {
   notes        UserWordNote[]
   progress     UserWordProgress[]
   logs         StudyLog[]
+  practice     StudyPractice[]
   feedback     WordFeedback[]
   current      UserCurrentWordbook?
   bookmarks    WordbookBookmark[]
@@ -205,6 +206,7 @@ model Word {
   notes      UserWordNote[]
   progress   UserWordProgress[]
   logs       StudyLog[]
+  practice   StudyPractice[]
   feedback   WordFeedback[]
   aiOpenai   WordAiOpenai?
   aiDeepseek WordAiDeepseek?
@@ -501,7 +503,7 @@ model UserWordProgress {
   interval   Int            @default(0)
   /// FSRS 记忆稳定性（天）；新词为空
   stability  Float?
-  /// FSRS 难度 1–10；新词为空
+  /// 个人困难值 1–10；学习页逐题更新，未作答的新词为空；FSRS 用它计算间隔
   difficulty Float?
   /// 最近一次打分的日期，用于按实际间隔计算
   lastReview DateTime?      @map("last_review") @db.Date
@@ -527,6 +529,23 @@ model UserWordProgress {
   /// 删词时的级联要按 word_id 找行，没有前导索引会顺序扫全表
   @@index([wordId])
   @@map("user_word_progress")
+}
+
+/// 题内检索反馈独立去重，避免改变复习间隔和今日完成统计。
+model StudyPractice {
+  userId          String      @map("user_id")
+  clientTs        String      @map("client_ts")
+  wordId          String      @map("word_id")
+  scope           String      @default("")
+  result          StudyResult
+  difficultyDelta Float       @map("difficulty_delta")
+  studyDate       DateTime    @map("study_date") @db.Date
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  word            Word        @relation(fields: [wordId], references: [id], onDelete: Cascade)
+
+  @@id([userId, clientTs])
+  @@index([wordId])
+  @@map("study_practice")
 }
 
 /// 学习记录表：每次打分或状态操作一条，用于「今日已完成」统计与详情页学习记录时间线

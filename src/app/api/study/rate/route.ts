@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withUser, ok, readJson } from "@/lib/api";
-import { rateWord, schedulerOptions, scopeOfBook } from "@/lib/study";
+import { rateWord, ratePractice, schedulerOptions, scopeOfBook } from "@/lib/study";
 import { resolveToday } from "@/lib/dates";
 import { rateLabels } from "@/lib/scheduler";
 
@@ -17,9 +17,13 @@ export const POST = withUser(async (req, _ctx, user) => {
     wordbookId: z.string().max(64).optional(),
     // 本轮 4 步学习/重学中曾答错：过关后按隔天（+1 天）安排复习，而非当天重排
     lapsed: z.boolean().optional(),
-  }).parse(await readJson(req));
+    practice: z.boolean().optional(),
+    practiceRated: z.boolean().optional(),
+  }).refine((b) => !b.practice || (!!b.clientTs && (b.result === "know" || b.result === "fuzzy")), "练习需要唯一标识和作答结果").parse(await readJson(req));
   const today = resolveToday(body.date);
   const scope = await scopeOfBook(user.id, body.wordbookId);
-  const r = await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false);
+  const r = body.practice
+    ? await ratePractice(user.id, body.wordId, body.result === "know", today, body.clientTs!, scope)
+    : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false);
   return ok({ ...r, labels: rateLabels(r.progress, await schedulerOptions(), today) });
 });
