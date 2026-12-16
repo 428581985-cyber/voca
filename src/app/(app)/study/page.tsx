@@ -19,6 +19,7 @@ import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, vo
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
 import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
 import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY, reviewTask } from "@/lib/study-practice";
+import { reconcileReviewGroup } from "@/lib/study-group";
 import "./study.css";
 
 type TaskType = "choice" | "context" | "listen" | "bare" | "blind" | "spell";
@@ -48,6 +49,8 @@ type Item = {
 type TodayResp = {
   items: Array<Omit<Item, "stage" | "active" | "dueAt" | "graduated" | "mastered">>;
   groupGoal?: number;
+  reviewIds?: string[];
+  settings?: { reviewGroupSize: number };
   stats: { newCount: number; reviewCount: number };
   hasBook: boolean;
   bookId: string | null;
@@ -281,7 +284,14 @@ function Study() {
 
     (async () => {
       const localSnap = readLocalSnap();
-      const cloudSync = await api<SyncResp>("/api/study/session").catch(() => null);
+      const url = extra
+        ? `/api/study/extra?date=${localToday()}`
+        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
+      // 复习每次进入都读取最新数量，不能被旧断点或悬停预取的队列锁成 20 个。
+      const [cloudSync, reviewQueue] = await Promise.all([
+        api<SyncResp>("/api/study/session").catch(() => null),
+        mode === "review" ? api<TodayResp>(url) : Promise.resolve(null),
+      ]);
       if (cancelled) return;
 
       const cloudSnap = cloudSync?.sessions?.[sk] ?? null;
@@ -292,26 +302,32 @@ function Study() {
       const localAt = Number(localSnap?.updatedAt ?? 0);
       const cloudAt = Number(cloudSnap?.updatedAt ?? 0);
 
-      // 1. 若云端快照更新且有效（且晚于最近一次清空/跳过时间），直接无缝接着背
-      if (isUsableSnap(cloudSnap) && cloudAt >= localAt && cloudAt > effectiveClearedAt) {
-        try { localStorage.setItem(sk, JSON.stringify(cloudSnap)); } catch { /* ignore */ }
-        applySnap(cloudSnap);
-        return;
-      }
-      // 2. 若本地快照有效且晚于最近一次清空/跳过时间
-      if (isUsableSnap(localSnap) && localAt > effectiveClearedAt) {
-        applySnap(localSnap);
-        return;
+      const cloudValid = isUsableSnap(cloudSnap) && cloudAt > effectiveClearedAt && (!reviewQueue || cloudSnap.bookId === reviewQueue.bookId);
+      const localValid = isUsableSnap(localSnap) && localAt > effectiveClearedAt && (!reviewQueue || localSnap.bookId === reviewQueue.bookId);
+      const saved = cloudValid && (!localValid || cloudAt >= localAt) ? cloudSnap : localValid ? localSnap : null;
+      if (saved) {
+        if (!reviewQueue) {
+          applySnap(saved);
+          return;
+        }
+        if (reviewQueue.hasBook) {
+          const fresh: Item[] = reviewQueue.items.map((it) => ({ ...it, stage: 0, active: false, dueAt: 0, graduated: false, mastered: false }));
+          const resumed = reconcileReviewGroup(saved, fresh, reviewQueue.reviewIds ?? fresh.map((it) => it.wordId), reviewQueue.settings?.reviewGroupSize ?? 20);
+          const next = resumed.curId
+            ? { nextPool: resumed.pool, nextId: resumed.curId }
+            : pickNextWord(resumed.pool, saved.step, null);
+          if (next.nextId && resumed.total > saved.done) {
+            applySnap({ ...saved, pool: next.nextPool, curId: next.nextId, total: resumed.total });
+            return;
+          }
+        }
       }
       if (effectiveClearedAt >= localAt) {
         try { localStorage.removeItem(sk); } catch { /* ignore */ }
       }
 
-      // 3. 开启新一轮：同步结转词（比较本地与云端 carry，取较新的）
-      const url = extra
-        ? `/api/study/extra?date=${localToday()}`
-        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
-      const r = await takeStudyQueue<TodayResp>(url);
+      // 开启新一轮：同步结转词（比较本地与云端 carry，取较新的）。
+      const r = reviewQueue ?? await takeStudyQueue<TodayResp>(url);
       if (cancelled) return;
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;

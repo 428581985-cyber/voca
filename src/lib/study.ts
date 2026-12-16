@@ -20,6 +20,7 @@ import type { WordCategory } from "./categories";
 import { hasLocked, lockedOf, withoutLocked, type LockedBlocks } from "./locked";
 import { createDetailQuota } from "./detail-quota";
 import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY } from "./study-practice";
+import { smartGroupGoal } from "./study-group";
 
 /** ---------- 通用查询 ---------- */
 
@@ -604,13 +605,6 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
-/** 智能分组尾数合并：如果剩余词只比一组多出一点（≤30% 或 ≤4 词，如 20 词一组但剩 23 词），直接并入本组 */
-function smartGroupGoal(remaining: number, groupSize: number): number {
-  if (remaining <= groupSize) return remaining;
-  const tailTolerance = Math.max(4, Math.floor(groupSize * 0.3));
-  if (remaining - groupSize <= tailTolerance) return remaining;
-  return groupSize;
-}
 /**
  * 今日队列。`statsOnly` 只算首页要的那几个数字，不把词取回来（性能优化 P1-6）：
  * 首页只显示「待学新词 / 待复习 / 今日已完成」，但原来要把整条队列（含每个词的音标、例句）都算出来，
@@ -771,6 +765,8 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   return {
     items,
     groupGoal,
+    // 完整的当日可复习 ID 用于恢复旧组时剔除过期词、保留尚未完成的练习。
+    ...(mode === "review" && !opts.statsOnly ? { reviewIds: reviewsRaw.map((r) => r.wordId) } : {}),
     stats: { newCount, reviewCount, doneToday: doneStudying.size, reviewDeferred, newRemaining, startedToday: startedToday.size },
     settings,
     hasBook: !!bookId,
