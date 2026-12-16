@@ -15,6 +15,7 @@ import { flushPendingRates, isRetriableRateError, stashPendingRate, readPendingR
 import { useMe } from "@/lib/client/useMe";
 import { onWordChanged } from "@/lib/client/word-events";
 import { useUser } from "@/components/UserContext";
+import { navigateStudy } from "@/lib/client/offline";
 import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
 import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
@@ -57,8 +58,8 @@ type TodayResp = {
 };
 
 const ACTIVE_WINDOW = 7;
-const CARRY_KEY = "voca_carry_stages";
-const sessionKeyOf = (mode: string, extra: boolean) => `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
+
+const sessionKeyOf = (mode: string, extra: boolean, userId?: string) => `voca_active_group_${mode}_${extra ? "extra" : "std"}_${userId || "anonymous"}`;
 
 /** 递增检索间隔（Expanding Retrieval）：越熟隔越远，答错趁热 2~3 步后立刻补考 */
 function nextGap(nextStage: number, step: number, failed: boolean): number {
@@ -124,6 +125,7 @@ function Study() {
   const mode = modeParam === "learn" || modeParam === "review" ? modeParam : "all";
   const { settings, loading: meLoading } = useMe();
   const userId = useUser()?.id;
+  const CARRY_KEY = `voca_carry_stages_${userId || "anonymous"}`;
   const { toast } = useToast();
   const [pool, setPool] = useState<Item[]>([]);
   const [curId, setCurId] = useState<string | null>(null);
@@ -236,7 +238,7 @@ function Study() {
   useEffect(() => {
     if (!replayed) return;
     let cancelled = false;
-    const sk = sessionKeyOf(mode, extra);
+    const sk = sessionKeyOf(mode, extra, userId);
 
     type StudySnap = {
       date: string;
@@ -298,7 +300,9 @@ function Study() {
       ]);
       if (cancelled) return;
 
-      const cloudSnap = cloudSync?.sessions?.[sk] ?? null;
+      // The cloud response is already scoped to this user; safely adopt their old key once.
+      const legacyKey = `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
+      const cloudSnap = cloudSync?.sessions?.[sk] ?? cloudSync?.sessions?.[legacyKey] ?? null;
       const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
       let localClearedAt = 0;
       try { localClearedAt = Number(localStorage.getItem(`${sk}:clearedAt`) ?? 0); } catch { /* ignore */ }
@@ -389,7 +393,7 @@ function Study() {
     })().catch((e) => { if (!cancelled) { setStatus("error"); toast((e as Error).message); } });
 
     return () => { cancelled = true; };
-  }, [extra, mode, toast, replayed]);
+  }, [extra, mode, toast, replayed, userId, CARRY_KEY]);
 
   // 流式后台补词：学习模式下若未见缓冲词降到 ≤ 5 个，静默拉取下一批新词线性追加，避免背到末尾只剩一两个词打转或标熟导致总数缩水
   useEffect(() => {
@@ -428,7 +432,7 @@ function Study() {
   // 实时保存本组断点进度：同步写 localStorage（0ms）+ 后台静默同步云端（电脑与手机无缝续背）
   useEffect(() => {
     if (completedRef.current || status !== "ready" || !pool.length || !curId || done >= total || inGroupSpell) return;
-    const sk = sessionKeyOf(mode, extra);
+    const sk = sessionKeyOf(mode, extra, userId);
     const snapshot = {
       date: localToday(),
       bookId: bookRef.current,
@@ -462,7 +466,7 @@ function Study() {
         saveTimerRef.current = null;
       }
     };
-  }, [status, pool, curId, step, done, total, mode, extra, inGroupSpell]);
+  }, [status, pool, curId, step, done, total, mode, extra, inGroupSpell, userId]);
 
   useEffect(() => onWordChanged((s) => { cache.current.delete(s); }), []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; stopSpeaking(); }; }, []);
@@ -666,7 +670,7 @@ function Study() {
     setTotal(finalGoal);
     try {
       const now = Date.now();
-      const sk = sessionKeyOf(mode, extra);
+      const sk = sessionKeyOf(mode, extra, userId);
       const carryItems = mode === "review"
         ? []
         : finalPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
@@ -693,8 +697,8 @@ function Study() {
       }));
     } catch { /* ignore */ }
     const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-    router.replace(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`);
-  }, [router, extra, mode]);
+    navigateStudy(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`, (url) => router.replace(url));
+  }, [router, extra, mode, userId, CARRY_KEY]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
     answerRequestRef.current++;
@@ -719,7 +723,7 @@ function Study() {
           }
           try {
             const now = Date.now();
-            const sk = sessionKeyOf(mode, extra);
+            const sk = sessionKeyOf(mode, extra, userId);
             localStorage.removeItem(sk);
             localStorage.setItem(`${sk}:clearedAt`, String(now));
             fetch("/api/study/session", {
@@ -759,7 +763,7 @@ function Study() {
     setCurId(picked.nextId);
     setStep(nextStep);
     window.scrollTo(0, 0);
-  }, [step, mode, extra, settings.spellAfterLearn, goSummary]);
+  }, [step, mode, extra, settings.spellAfterLearn, goSummary, userId]);
 
   /** 答案页确认（全链路 0ms 乐观切词，后台静默落库，彻底消除按空格等待半秒） */
   const confirmAnswer = useCallback((action: AnswerOutcome) => {
@@ -1026,6 +1030,8 @@ function Study() {
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       if (e.altKey && (e.code === "Space" || e.key === " ")) {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         triggerUndo();
         return;
       }
@@ -1343,9 +1349,16 @@ function ChoiceCard({
     }
   }, [choices, solvedRight, wrongIdx, revealedCorrect, onDone, vk]);
 
+  const mountedAtRef = useRef(Date.now());
+  useEffect(() => {
+    mountedAtRef.current = Date.now();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (solvedRight) return;
+      if (solvedRight || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (Date.now() - mountedAtRef.current < 220) return;
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       if (e.key >= "1" && e.key <= "4") { e.preventDefault(); choose(Number(e.key) - 1); }
@@ -1571,8 +1584,10 @@ function LongPressActionBtn({
         reset();
       }}
       onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
+          e.stopPropagation();
           if (!disabled) onTap();
         }
       }}
@@ -1622,8 +1637,16 @@ function RecallCard({
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
 
+  const mountedAtRef = useRef(Date.now());
+  useEffect(() => {
+    mountedAtRef.current = Date.now();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (Date.now() - mountedAtRef.current < 220) return;
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       const k = e.key.toLowerCase();
@@ -1658,7 +1681,6 @@ function RecallCard({
       <div className="front-top">
         <div className="bubei-word-row">
           <div className="spelling-lg">{item.display ?? item.spelling}</div>
-          <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
           {showDots && (
             <div className="bubei-dots" aria-hidden>
               <i className={activeDots >= 4 ? "on" : ""} />
@@ -1671,6 +1693,7 @@ function RecallCard({
         <div className="phonetic-row" onClick={(e) => { e.stopPropagation(); speakWord(item.spelling, vk); }}>
           <span className="spk-ico"><IconSpeaker /></span>
           {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
+          <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
         </div>
         <div className="bubei-mask-bars" onClick={triggerMaskTip}>
           {maskTip ? (
@@ -1774,8 +1797,16 @@ function BlindListenCard({
     replay();
   }, [replay]);
 
+  const mountedAtRef = useRef(Date.now());
+  useEffect(() => {
+    mountedAtRef.current = Date.now();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }, []);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (Date.now() - mountedAtRef.current < 220) return;
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       const k = e.key.toLowerCase();

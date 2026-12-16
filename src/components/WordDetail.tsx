@@ -424,7 +424,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                   {detail.display ?? detail.spelling}
                 </span>
               )}
-              <DifficultyBadge difficulty={p?.difficulty} lapses={p?.lapses} />
               {dotState === "none" ? null : dotState === "fail" ? (
                 <div className="bubei-done-dot-wrap">
                   <div className="bubei-dots" aria-hidden>
@@ -470,6 +469,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
             <div className="phonetic-row" onClick={() => speakWord(detail.spelling, vk)}>
               <span className="spk-ico"><IconSpeaker /></span>
               {v.phonetic && <span className="ipa">{accent === "uk" ? v.phonetic.uk : v.phonetic.us}</span>}
+              <DifficultyBadge difficulty={p?.difficulty} lapses={p?.lapses} />
             </div>
           </div>
 

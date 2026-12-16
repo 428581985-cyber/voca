@@ -15,10 +15,13 @@ export async function POST(req: Request) {
 
   try {
     const body = z.object({
-      spelling: z.string().min(1).max(80),
+      spelling: z.string().min(1).max(80).optional(),
+      word: z.string().min(1).max(80).optional(),
       source: z.enum(["ext", "mobile", "web", "import"]).optional(),
     }).parse(await req.json());
-    const spelling = normalizeWord(body.spelling);
+    const raw = (body.spelling ?? body.word ?? "").trim();
+    if (!raw) return extJson({ error: "missing_word" }, 400);
+    const spelling = normalizeWord(raw);
     if (!isValidWord(spelling)) return extJson({ error: "invalid_word" }, 400);
     const source: WordSource = body.source ?? "ext";
 
@@ -28,6 +31,7 @@ export async function POST(req: Request) {
       ok: true,
       added: r.addedCount > 0,
       reset: r.resetCount > 0,
+      resetToNew: r.resetCount > 0,
       spelling: word.spelling,
       display: word.display,
       status: "new",
