@@ -316,7 +316,7 @@ export type RateOutcome = Awaited<ReturnType<typeof rateWord>>;
  * 单词列表的「加进度」靠它先拿到结果本地显示，撤销期过后再用同一个 clientTs 真正提交。
  * scope 是进度作用域（见 scopeOfBook）：读写哪一套进度、守卫看哪一套记录，都只在这个作用域里
  */
-export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, practiceRated = false) {
+export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, practiceRated = false, offlineBaseReps?: number) {
   const opts = await schedulerOptions();
   // 「今天」一律按客户端本地日期存的 study_date 算，不用服务器 UTC 时刻（审计 F035）
   const studyDate = toDate(today)!;
@@ -332,6 +332,12 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
         }
       }
       const existing = await tx.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId, wordId, scope } } });
+      // Another device already advanced this snapshot. Do not advance it twice on reconnect.
+      // A genuinely forgotten offline round can still shorten today's interval conservatively.
+      const offlineConflict = offlineBaseReps != null && (existing?.reps ?? 0) > offlineBaseReps && (fromDate(existing?.lastReview ?? null) ?? "") >= today;
+      if (offlineConflict && result === "know" && !lapsed) {
+        return { progress: toProgressState(existing), nextInterval: existing?.interval ?? 0, requeueToday: false, duplicate: true, skipped: "offline_overlap" as string | null };
+      }
       // 已移出 / 已掌握的词不能被一张过期的队列用「认识 / 模糊」悄悄拉回学习中（审计 F176）
       if ((result === "know" || result === "fuzzy") && (existing?.status === "removed" || existing?.status === "mastered")) {
         return { progress: toProgressState(existing), nextInterval: -1, requeueToday: false, duplicate: false, skipped: existing.status as string | null };
@@ -341,7 +347,7 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
       // 原来只要今天有过一条认识就拦，重新记后的词在列表里是「未开始」，拖到「加进度」却被告知今天学过
       if (result === "know") {
         const last = await tx.studyLog.findFirst({ where: { userId, wordId, studyDate, scope }, orderBy: { studiedAt: "desc" }, select: { result: true, nextInterval: true } });
-        if (last && isDone(last.result)) {
+        if (last && isDone(last.result) && !(offlineConflict && lapsed && (existing?.interval ?? 0) > 1)) {
           return { progress: toProgressState(existing), nextInterval: last.nextInterval, requeueToday: false, duplicate: true, skipped: null as string | null };
         }
       }
@@ -611,7 +617,7 @@ function shuffle<T>(arr: T[]): T[] {
  * 每日新词量设得大、又选了随机顺序时，服务端实测要 230–330 ms。走的是同一套 where 条件与同一套
  * 配额算法，数字与真正进队列的条数一致。
  */
-export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; groupSize?: number } = {}) {
+export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; groupSize?: number; poolSize?: number } = {}) {
   const [settings, bookId] = await Promise.all([getSettings(userId), getCurrentWordbookId(userId)]);
   // 队列、到期复习、今日统计都只看当前词库的进度作用域：开了独立进度的词库不会把全局进度里到期的词混进来
   const scope = await scopeOfBook(userId, bookId);
@@ -658,7 +664,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     newRemaining = remainRows.length;
     const effectiveLearnGoal = smartGroupGoal(newRemaining, learnGroup);
     // 流式词池多拉 20 个跨组新鲜词作为缓冲，避免标熟或背到后半段时词池见底、只剩一两个词打转
-    const need = effectiveLearnGoal + 20;
+    const need = Math.max(effectiveLearnGoal + 20, opts.poolSize ?? 0);
     let pickedIds: string[];
     if (opts.statsOnly) {
       // 首页 Learn 直接显示整个在学词库剩余未背的词数
@@ -712,7 +718,8 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
         pickedIds = shuffle(remainRows.map((i) => i.wordId).filter((id) => !doneToday.has(id))).slice(0, need);
       }
     } else {
-      const rows = await prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], orderBy: { sortOrder: "asc" }, take: need + doneToday.size + 50, select: { wordId: true } });
+      const singleBook = await prisma.wordbook.findUnique({ where: { id: activeBookIds[0] }, select: { type: true } });
+      const rows = await prisma.wordbookWord.findMany({ where: memberWhere, distinct: ["wordId"], orderBy: { sortOrder: singleBook && singleBook.type !== "builtin" ? "desc" : "asc" }, take: need + doneToday.size + 50, select: { wordId: true } });
       pickedIds = rows.map((r) => r.wordId).filter((id) => !doneToday.has(id)).slice(0, need);
     }
     if (!opts.statsOnly) {
@@ -744,7 +751,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     ...(mode === "learn" ? [] : reviewsRaw.map((r) => ({ wordId: r.wordId, spelling: r.word.spelling, display: r.word.display, kind: "review" as const, reps: r.reps, progress: toProgressState(r), ...cardOf(r.word, settings.aiProvider) }))),
     ...(mode === "review" ? [] : newsRaw.map((n) => ({ wordId: n.wordId, spelling: n.word.spelling, display: n.word.display, kind: "new" as const, ...cardOf(n.word, settings.aiProvider) }))),
   ];
-  if (!opts.statsOnly && effectivePoolSize > 0) items = items.slice(0, effectivePoolSize);
+  if (!opts.statsOnly && effectivePoolSize > 0) items = items.slice(0, Math.max(effectivePoolSize, opts.poolSize ?? 0));
 
   // 新词也可能已做过题内练习但尚未毕业，恢复其个人困难值。
   const newIds = items.filter((it) => it.kind === "new").map((it) => it.wordId);

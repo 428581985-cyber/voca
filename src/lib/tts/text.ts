@@ -14,6 +14,8 @@ export type AudioKind = "word" | "sentence" | "definition";
 
 /** 规范化：去首尾空白、合并连续空白；哈希与文件都以此为准 */
 export const normalizeText = (s: string) => s.trim().replace(/\s+/g, " ");
+/** 学习卡会去掉例句括注，离线下载与播放必须使用同一份文本键。 */
+export const playbackText = (s: string) => normalizeText(s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s*\([^)]*\)/g, ""));
 
 /** 纯 JS SHA-1（十六进制小写），输入按 UTF-8 编码；与 Node 的 crypto.createHash("sha1") 结果一致（tests/tts.test.ts 锁定） */
 export function sha1Hex(input: string): string {

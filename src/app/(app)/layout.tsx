@@ -5,6 +5,7 @@ import { getSettings } from "@/lib/settings";
 import { getCurrentWordbookId } from "@/lib/study";
 import { getConfig } from "@/lib/config";
 import { UserProvider } from "@/components/UserContext";
+import OfflineManager from "@/components/OfflineManager";
 
 /**
  * 登录后的主框架：服务端校验会话，未登录跳登录页。
@@ -26,6 +27,7 @@ export default async function AppLayout({ children, detail }: { children: React.
   const currentWordbookId = settings.activeBookIds?.[0] ?? await getCurrentWordbookId(user.id);
   return (
     <UserProvider user={{ id: user.id, email: user.email, settings, currentWordbookId, termsOutdated: user.termsVersion !== version }}>
+      <OfflineManager />
       {children}
       {detail}
     </UserProvider>

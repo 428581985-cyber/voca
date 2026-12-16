@@ -19,11 +19,12 @@ export const POST = withUser(async (req, _ctx, user) => {
     lapsed: z.boolean().optional(),
     practice: z.boolean().optional(),
     practiceRated: z.boolean().optional(),
+    offlineBaseReps: z.number().int().min(0).optional(),
   }).refine((b) => !b.practice || (!!b.clientTs && (b.result === "know" || b.result === "fuzzy")), "练习需要唯一标识和作答结果").parse(await readJson(req));
   const today = resolveToday(body.date);
   const scope = await scopeOfBook(user.id, body.wordbookId);
   const r = body.practice
     ? await ratePractice(user.id, body.wordId, body.result === "know", today, body.clientTs!, scope)
-    : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false);
+    : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false, body.offlineBaseReps);
   return ok({ ...r, labels: rateLabels(r.progress, await schedulerOptions(), today) });
 });

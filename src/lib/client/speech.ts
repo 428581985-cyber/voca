@@ -4,7 +4,7 @@
  * 播放失败（没有文件、网络错误）再退到浏览器 Web Speech，并明确挑音色（英文段挑英文嗓子，释义挑中文嗓子）。
  * URL 由这里按文本规则拼出（单词按拼写，例句与释义按规范化文本的 SHA-1），音色名从 /api/config/public 的 ttsVoices / ttsDefVoice 取，接口不用下发。
  */
-import { clipUrlPath, voiceKeyOf, type VoiceKey } from "@/lib/tts/text";
+import { clipUrlPath, voiceKeyOf, playbackText, type VoiceKey } from "@/lib/tts/text";
 export { voiceKeyOf, type VoiceKey };
 
 type Outcome = "ended" | "failed" | "blocked" | "stopped";
@@ -44,7 +44,7 @@ export function setExclusivePlayer(pause: (() => void) | null) { exclusive = pau
 function ttsApiUrl(kind: "word" | "sentence", text: string, key: VoiceKey): string {
   const accent: "us" | "uk" = key.startsWith("uk") ? "uk" : "us";
   const voice: "female" | "male" = key.endsWith("male") && !key.endsWith("female") ? "male" : "female";
-  return `/api/tts?t=${encodeURIComponent(text.trim())}&accent=${accent}&voice=${voice}&kind=${kind}`;
+  return `/api/tts?t=${encodeURIComponent(kind === "sentence" ? playbackText(text) : text.trim())}&accent=${accent}&voice=${voice}&kind=${kind}`;
 }
 
 function loadBlobUrl(url: string): Promise<string | null> {

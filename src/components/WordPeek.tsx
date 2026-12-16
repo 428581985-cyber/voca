@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/client/api";
+import { navigateStudy } from "@/lib/client/offline";
 import { speakWord, voiceKeyOf } from "@/lib/client/speech";
 import type { WordStatus } from "@/lib/status";
 import { IconSpeaker } from "./Icons";
@@ -216,7 +217,7 @@ export default function WordPeek({
       <button
         type="button"
         className="peek-more-link"
-        onClick={(e) => { e.stopPropagation(); router.push(`/word/${encodeURIComponent((ready ? data.spelling : query) ?? word)}${book ? `?book=${book}` : ""}`, { scroll: false }); }}
+        onClick={(e) => { e.stopPropagation(); navigateStudy(`/word/${encodeURIComponent((ready ? data.spelling : query) ?? word)}${book ? `?book=${book}` : ""}`, (url) => router.push(url, { scroll: false })); }}
       >
         查看详细释义 <span>›</span>
       </button>

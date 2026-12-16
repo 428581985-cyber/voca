@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
+import OfflineResources from "@/components/OfflineResources";
 import Modal from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import { api } from "@/lib/client/api";
@@ -64,6 +65,7 @@ export default function SettingsPage() {
   return (
     <AppShell nav="settings">
       <main className="page narrow">
+        <OfflineResources />
         <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">修改后自动保存 <span className={"saved" + (saved ? " show" : "")}>✓ 已保存</span></p></div></div>
         {loading ? <p className="muted">加载中…</p> : failed ? (
           <p className="muted">设置加载失败，请检查网络后<button className="btn btn-ghost btn-sm" onClick={() => location.reload()}>重新加载</button></p>
