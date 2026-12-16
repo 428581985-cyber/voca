@@ -1860,8 +1860,8 @@ function diffSpelling(input: string, target: string): DiffChar[] {
   return out;
 }
 
-/** 第 3 次复习 / 新词整组拼写巩固：
- * - 输入框直接放在原单词位，`type="email"` + `inputMode="email"` + ASCII 清洗免疫中英文输入法
+/** 低困难值复习 / 新词整组拼写巩固：
+ * - 手机使用网址输入类型，向浏览器与输入法请求英文键盘；关闭纠错、补全与拼写检查
  * - 右 Shift 快捷显隐中文提示；去掉音标灰底；回车提交
  * - 拼错时按字母分层高亮（对=青绿、错=玫红、多余=橙黄）并在旁显示正确拼写，再次敲键立即清空重拼
  * - 拼对不变绿，直接平滑过渡到详情页（且仅首次一次拼对算通过，否则留在下一轮循环）
@@ -2136,8 +2136,8 @@ function SpellCard({
           {isTouch && (
             <input
               ref={inputRef}
-              type="email"
-              inputMode="email"
+              type="url"
+              inputMode="url"
               enterKeyHint={solved ? "next" : "done"}
               lang="en"
               className={"spell-input" + (wrongDiff || solved ? " spell-input-ghost" : "")}
