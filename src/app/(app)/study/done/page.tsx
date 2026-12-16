@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import AppShell from "@/components/AppShell";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
 import { useMe } from "@/lib/client/useMe";
@@ -61,6 +61,28 @@ function Done() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
   const [hasMore, setHasMore] = useState<boolean | null>(null);
+  const primaryActionRef = useRef<HTMLAnchorElement>(null);
+  const restActionRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || collectFor) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]')) return;
+      const control = target?.closest('a, button, [role="button"]');
+      if (control && control !== primaryActionRef.current && control !== restActionRef.current) return;
+      const action = e.code === "Space" || e.key === " "
+        ? primaryActionRef.current
+        : e.key.toLowerCase() === "e"
+          ? restActionRef.current ?? primaryActionRef.current
+          : null;
+      if (!action) return;
+      e.preventDefault();
+      action.click();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [collectFor]);
 
   useEffect(() => {
     stopSpeaking();
@@ -202,15 +224,15 @@ function Done() {
         </div>
         <div className="summary-actions">
           {hasMore === false ? (
-            <Link className="summary-btn primary" href="/home">
+            <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
               {summaryMode === "review" ? "今日复习已完成 · 休息一下" : "今日已全部学完 · 休息一下"}
             </Link>
           ) : (
             <>
-              <Link className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"}>
+              <Link ref={primaryActionRef} className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"} aria-keyshortcuts="Space" title={summaryMode === "review" ? "继续复习（空格）" : "再学一组（空格）"}>
                 {summaryMode === "review" ? "继续复习" : "再学一组"}
               </Link>
-              <Link className="summary-btn ghost" href="/home">休息一下</Link>
+              <Link ref={restActionRef} className="summary-btn ghost" href="/home" aria-keyshortcuts="E" title="休息一下（E）">休息一下</Link>
             </>
           )}
         </div>
