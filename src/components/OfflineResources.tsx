@@ -20,14 +20,21 @@ export default function OfflineResources() {
     catch (e) { setMessage((e as Error).message); setS(await offlineStatus()); }
     finally { setBusy(false); }
   };
-  return <section className="offline-resources" style={{ padding: "20px 0", lineHeight: 1.8 }}>
-    <h2 style={{ fontSize: 18 }}>离线资料</h2>
+  const enabled = s?.enabled ?? true;
+  return <section className="offline-resources">
+    <div className="section-title">离线资料</div>
     <div className="list edge">
-      <div className="row setting"><div className="main"><div className="title" id="offline-enabled-label">启用离线功能</div></div><label className="switch"><input type="checkbox" role="switch" aria-labelledby="offline-enabled-label" checked={s?.enabled ?? true} disabled={busy || !s} onChange={(e) => void change({ enabled: e.target.checked })} /><span /></label></div>
-      <div className="row setting"><div className="main"><div className="title" id="offline-downloading-label">继续下载</div></div><label className="switch"><input type="checkbox" role="switch" aria-labelledby="offline-downloading-label" checked={!s?.paused} disabled={busy || !s?.enabled} onChange={(e) => void change({ paused: !e.target.checked })} /><span /></label></div>
+      <div className="row setting"><div className="main"><div className="title" id="offline-enabled-label">启用离线功能</div></div><label className="switch"><input type="checkbox" role="switch" aria-labelledby="offline-enabled-label" checked={enabled} disabled={busy || !s} onChange={(e) => void change({ enabled: e.target.checked })} /><span /></label></div>
+      {enabled && (
+        <div className="row setting"><div className="main"><div className="title" id="offline-downloading-label">继续下载</div></div><label className="switch"><input type="checkbox" role="switch" aria-labelledby="offline-downloading-label" checked={!s?.paused} disabled={busy || !s?.enabled} onChange={(e) => void change({ paused: !e.target.checked })} /><span /></label></div>
+      )}
     </div>
-    <p role="status">{s?.phase || "正在读取本机资料…"}</p>
-    {s && <><div>离线入口：{s.shell ? "已就绪" : "尚未准备"}</div><div>基础释义：{s.basic} / {s.basicTotal || "待获取"} 词</div><div>完整学习包及发音：{s.full} / {s.fullTotal || "待获取"} 词</div><div>基础发音：{s.audio} / {s.audioTotal || "待获取"} 词</div><div>待同步答题：{s.pending} 条 · 离线资料约 {(size / 1048576).toFixed(1)} MB</div></>}
+    {enabled && (
+      <div style={{ padding: "10px 4px 0", lineHeight: 1.8, fontSize: 13, color: "var(--muted)" }}>
+        <p role="status" style={{ margin: 0 }}>{s?.phase || "正在读取本机资料…"}</p>
+        {s && <><div>离线入口：{s.shell ? "已就绪" : "尚未准备"}</div><div>基础释义：{s.basic} / {s.basicTotal || "待获取"} 词</div><div>完整学习包及发音：{s.full} / {s.fullTotal || "待获取"} 词</div><div>基础发音：{s.audio} / {s.audioTotal || "待获取"} 词</div><div>待同步答题：{s.pending} 条 · 离线资料约 {(size / 1048576).toFixed(1)} MB</div></>}
+      </div>
+    )}
     {(s?.error || message) && <p role="status">{message || s?.error}</p>}
   </section>;
 }

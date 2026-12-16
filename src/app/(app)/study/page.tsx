@@ -1306,7 +1306,7 @@ function ChoiceCard({
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 每次出题都用 Fisher-Yates 重新洗牌，防止同一个词在多轮复习中固定在同一选项位置
   const [choices] = useState(() => shuffleChoices(item.choices ?? []));
-  const activeDots = item.kind === "new" ? item.stage : 2;
+  const activeDots = item.kind === "new" || item.lapsed ? item.stage : 2;
   const hasFailed = wrongIdx.length > 0;
 
   useEffect(() => () => { if (revealTimer.current) clearTimeout(revealTimer.current); }, []);

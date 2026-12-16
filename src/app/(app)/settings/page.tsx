@@ -24,7 +24,6 @@ export default function SettingsPage() {
   const { toast } = useToast();
   const { me, settings, update, loading, failed } = useMe();
   const [s, setS] = useState<UserSettings>(settings);
-  const [saved, setSaved] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [tokenBusy, setTokenBusy] = useState(false);
   const [verStatus, setVerStatus] = useState<string>("");
@@ -57,7 +56,7 @@ export default function SettingsPage() {
   async function save(patch: Partial<UserSettings>) {
     const before = s;
     setS({ ...s, ...patch });
-    try { await update(patch); setSaved(true); setTimeout(() => setSaved(false), 1200); }
+    try { await update(patch); }
     catch (e) { setS(before); toast(`没有保存成功：${(e as Error).message}`); }
   }
   async function logout() { await api("/api/auth/logout", { method: "POST" }); resetMeCache(); router.replace("/login"); }
@@ -65,8 +64,7 @@ export default function SettingsPage() {
   return (
     <AppShell nav="settings">
       <main className="page narrow">
-        <OfflineResources />
-        <div className="page-head"><div><h1 className="page-title">设置</h1><p className="page-sub">修改后自动保存 <span className={"saved" + (saved ? " show" : "")}>✓ 已保存</span></p></div></div>
+        <div className="page-head"><div><h1 className="page-title">设置</h1></div></div>
         {loading ? <p className="muted">加载中…</p> : failed ? (
           <p className="muted">设置加载失败，请检查网络后<button className="btn btn-ghost btn-sm" onClick={() => location.reload()}>重新加载</button></p>
         ) : (
@@ -100,6 +98,8 @@ export default function SettingsPage() {
               <div className="row setting"><div className="main"><div className="title">出现单词时自动发音</div></div><div className="ctl"><Switch checked={s.autoPlay} onChange={(v) => save({ autoPlay: v })} /></div></div>
               <div className="row setting"><div className="main"><div className="title">查词时自动发音</div></div><div className="ctl"><Switch checked={s.autoReadDetail} onChange={(v) => save({ autoReadDetail: v })} /></div></div>
             </div>
+
+            <OfflineResources />
 
             <div className="section-title">账号</div>
             <div className="list edge">
