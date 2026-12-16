@@ -1,3 +1,8 @@
+.sync-badge{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:12px;line-height:1.4;white-space:nowrap;color:var(--muted);background:var(--card)}
+.sync-badge>span{width:5px;height:5px;border-radius:50%;background:currentColor}
+.sync-badge.offline{color:var(--warn);background:var(--warn-soft)}
+.sync-badge.saved{color:var(--ok);background:var(--ok-soft)}
+@media(max-width:480px){.study-top-actions{gap:8px!important}.study-top .sync-badge{font-size:11px;padding:4px 8px}.study-top .spell-dots-bar{min-width:0;gap:4px;flex-wrap:wrap;padding:0 8px}.study-top .spell-dot{flex-shrink:0;width:5px;height:5px}}
 /* ============================================================
    Voca · 《不背单词》风沉浸式玻璃拟态视觉系统
    断点：手机 <768px  平板 768–1024px  桌面 >1024px

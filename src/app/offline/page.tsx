@@ -3,11 +3,13 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { UserProvider, type ShellUser } from "@/components/UserContext";
 import OfflineManager from "@/components/OfflineManager";
-import OfflineResources from "@/components/OfflineResources";
+import AppShell from "@/components/AppShell";
+import HomeClient, { type Today } from "@/app/(app)/home/home-client";
+import SettingsPage from "@/app/(app)/settings/page";
 import StudyPage from "@/app/(app)/study/page";
 import DonePage from "@/app/(app)/study/done/page";
-import { api } from "@/lib/client/api";
-import { activateOffline, offlineHref, savedOfflineUser } from "@/lib/client/offline";
+import { api, localToday } from "@/lib/client/api";
+import { activateOffline, offlineResponse, markOfflineNetwork, savedOfflineUser } from "@/lib/client/offline";
 import { speakWord, voiceKeyOf } from "@/lib/client/speech";
 import type { WordDetail } from "@/lib/study";
 
@@ -29,16 +31,21 @@ function Offline() {
   const p = useSearchParams();
   const route = p.get("route") || "/home";
   const [user, setUser] = useState<ShellUser | null>(null);
+  const [home, setHome] = useState<Today | null>(null);
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => { void savedOfflineUser().then(async (u) => { if (u) { await activateOffline(u); setUser(u); } }).finally(() => setLoaded(true)); }, []);
+  useEffect(() => {
+    void savedOfflineUser().then(async (u) => {
+      if (!u) return;
+      await activateOffline(u); markOfflineNetwork(true);
+      const data = await offlineResponse(`/api/study/today?date=${localToday()}&statsOnly=1`) as Partial<Today> | undefined;
+      setHome({ today: localToday(), hasBook: data?.hasBook ?? !!u.currentWordbookId, stats: { newCount: 0, reviewCount: 0, doneToday: 0, reviewDeferred: 0, newRemaining: 0, ...data?.stats }, totals: { learned: 0, mastered: 0 } });
+      setUser(u);
+    }).finally(() => setLoaded(true));
+  }, []);
   if (!loaded) return <main className="page narrow"><p>读取本机资料…</p></main>;
   if (!user) return <main className="page narrow"><h1>离线资料尚未准备</h1><p>请先联网登录，网站会自动准备离线资料。</p><a href="/login">联网登录</a></main>;
   return <UserProvider user={user}><OfflineManager />
-    {route === "/study" ? <StudyPage /> : route === "/study/done" ? <DonePage /> : <main className="page narrow" style={{ paddingBottom: 100 }}>
-      <h1>Voca · 本机资料</h1><p className="muted">离线时看不到电脑上的最新进度；联网后会核对并合并，重复完成不会多算一次。</p>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}><a className="btn btn-primary" href={offlineHref("/study?mode=review")}>开始复习</a><a className="btn btn-ghost" href={offlineHref("/study?mode=learn")}>学习新词</a><button className="btn btn-ghost" onClick={() => { const u = new URL(location.href); const r = u.searchParams.get("route") || "/home"; u.searchParams.delete("route"); location.href = r + (u.searchParams.size ? `?${u.searchParams}` : ""); }}>返回联网页面</button></div>
-      <Lookup user={user} word={route.startsWith("/word/") ? decodeURIComponent(route.slice(6)) : undefined} /><OfflineResources />
-    </main>}
+    {route === "/study" ? <StudyPage /> : route === "/study/done" ? <DonePage /> : route === "/settings" ? <SettingsPage /> : route.startsWith("/word/") || route.startsWith("/wordbooks") ? <AppShell nav="books"><main className="page narrow"><Lookup user={user} word={route.startsWith("/word/") ? decodeURIComponent(route.slice(6)) : undefined} /></main></AppShell> : home ? <HomeClient initial={home} initialBook={home.hasBook ? { id: user.currentWordbookId || "active", name: "", wordCount: 0, learned: 0, isCurrent: true, ownProgress: false } : null} /> : null}
   </UserProvider>;
 }
 export default function OfflinePage() { return <Suspense fallback={<p>读取本机资料…</p>}><Offline /></Suspense>; }

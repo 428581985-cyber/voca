@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
+import SyncBadge from "@/components/SyncBadge";
 import { api, localToday } from "@/lib/client/api";
 import { prefetchStudyQueue } from "@/lib/client/prefetch";
 import "./home.css";
 
-type Today = {
+export type Today = {
   today: string; hasBook: boolean;
   stats: { newCount: number; reviewCount: number; doneToday: number; reviewDeferred: number; newRemaining: number };
   totals: { learned: number; mastered: number };
@@ -19,12 +20,15 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
   const [err, setErr] = useState("");
   useEffect(() => {
     // 配合 0ms 路由缓存：进入首页立刻展示缓存数字，同时后台静默拉最新 Learn/Review 计数
-    api<Today>(`/api/study/today?date=${localToday()}&statsOnly=1`)
+    const refresh = () => { void api<Today>(`/api/study/today?date=${localToday()}&statsOnly=1`)
       .then((t) => {
         setData((prev) => ({ ...prev, today: t.today ?? localToday(), hasBook: t.hasBook, stats: t.stats }));
         if (t.hasBook && !book) setBook({ id: "active", name: "", wordCount: 0, learned: 0, isCurrent: true, ownProgress: false });
       })
-      .catch(() => {});
+      .catch(() => {}); };
+    refresh();
+    window.addEventListener("voca-offline-synced", refresh);
+    return () => window.removeEventListener("voca-offline-synced", refresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [dateLine, setDateLine] = useState("");
@@ -40,6 +44,7 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
     <AppShell nav="study" hideHeader>
       <main className="bubei-home">
         <div className="bubei-top-note">
+          <SyncBadge home />
           {err && <div className="err-msg">{err}</div>}
         </div>
 

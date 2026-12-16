@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import WordDetail from "@/components/WordDetail";
 import DifficultyBadge from "@/components/DifficultyBadge";
+import SyncBadge from "@/components/SyncBadge";
 import WordTokens, { PickCtx } from "@/components/WordTokens";
 import WordPeek from "@/components/WordPeek";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
@@ -1090,6 +1091,7 @@ function Study() {
           </div>
         )}
         <div className="study-top-actions">
+          <SyncBadge />
           {!inGroupSpell && canUndo && (
             <button
               type="button"

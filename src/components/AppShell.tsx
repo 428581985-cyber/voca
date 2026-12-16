@@ -22,7 +22,8 @@ export type NavKey = (typeof NAV)[number]["key"];
 /** 主框架：桌面顶部导航 / 手机底部 Tab（需求 4.1），顶栏右侧有单词搜索（需求 3.9）与番茄钟按钮（需求 3.8）；tabbar=false 的子页面（详情、学习）不显示底部 Tab */
 export default function AppShell({ nav, tabbar = true, hideHeader = true, children }: { nav: NavKey; tabbar?: boolean; hideHeader?: boolean; children: React.ReactNode }) {
   const user = useUser();
-  const pathname = usePathname();
+  const path = usePathname();
+  const pathname = path === "/offline" && typeof location !== "undefined" ? new URL(location.href).searchParams.get("route") || "/home" : path;
   const [navLoading, setNavLoading] = useState(false);
   const [newVer, setNewVer] = useState<string | null>(null);
 

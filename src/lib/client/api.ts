@@ -1,5 +1,5 @@
 "use client";
-import { offlineOwner, offlineResponse, rememberResponse, queueRate, ackRate, markOfflineNetwork, isOfflinePage } from "./offline";
+import { offlineOwner, offlineResponse, rememberResponse, queueRate, ackRate, markOfflineNetwork, isOfflinePage, isOfflineNetwork } from "./offline";
 /** 浏览器端 fetch 封装：统一 JSON、错误提示、401 跳登录 */
 export class ClientApiError extends Error {
   constructor(public status: number, message: string, public code?: string) { super(message); }
@@ -10,7 +10,7 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   const method = (rest.method || "GET").toUpperCase();
   const owner = offlineOwner();
   const queued = method === "POST" && path === "/api/study/rate" && owner && !(json as { preview?: boolean })?.preview ? await queueRate(owner, json) : null;
-  if (method === "GET" && (!navigator.onLine || isOfflinePage())) {
+  if (method === "GET" && (!navigator.onLine || isOfflineNetwork())) {
     const cached = await offlineResponse(path);
     if (cached !== undefined) return cached as T;
   }

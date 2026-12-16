@@ -7,6 +7,7 @@ import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY } fro
 import { smartGroupGoal } from "@/lib/study-group";
 import { playbackText } from "@/lib/tts/text";
 import { dbAll, dbBatch, dbCommit, dbDelete, dbGet, dbPut } from "./offline-store";
+import { canDownload, download, DownloadStopped, initOfflineControls, offlineControls, resourceWrite, setOfflineControls } from "./offline-controls";
 
 type Basic = { id: string; spelling: string; display: string | null; phonetic: string | null; translation: string | null; exchange: string | null };
 type Target = Partial<QueueItem> & { wordId: string; spelling: string; bookId: string | null; scope: string; kind: "new" | "review"; progress?: ProgressState };
@@ -14,7 +15,7 @@ type Plan = { today: string; bookId: string | null; scope: string; settings: She
 type Full = { detail: WordDetail; saved: number; audioReady?: string };
 type Rate = { wordId: string; result: RateResult; clientTs?: string; date?: string; wordbookId?: string; practice?: boolean; lapsed?: boolean; practiceRated?: boolean; offlineBaseReps?: number; preview?: boolean };
 export type Outbox = { key: string; userId: string; body: Rate; created: number; baseReps: number };
-export type OfflineStatus = { phase: string; basic: number; basicTotal: number; full: number; fullTotal: number; audio: number; audioTotal: number; pending: number; lastSync?: number; error?: string; paused?: boolean; persistent?: boolean; shell?: boolean };
+export type OfflineStatus = { phase: string; basic: number; basicTotal: number; full: number; fullTotal: number; audio: number; audioTotal: number; pending: number; lastSync?: number; error?: string; paused?: boolean; enabled?: boolean; persistent?: boolean; shell?: boolean; connected?: boolean; syncing?: boolean; syncedAt?: number };
 export const AUDIO_CACHE = "voca-audio-v1";
 const initialStatus: OfflineStatus = { phase: "等待准备", basic: 0, basicTotal: 0, full: 0, fullTotal: 0, audio: 0, audioTotal: 0, pending: 0 };
 let account: ShellUser | null = null;
@@ -22,6 +23,7 @@ let preparing: Promise<void> | null = null;
 let refreshing = false;
 let revision = 0;
 let offlineNetwork = false;
+let syncing = false;
 const fetching = new Map<string, Promise<Full>>();
 let enqueueChain: Promise<unknown> = Promise.resolve();
 let lastEnqueued = 0;
@@ -38,19 +40,22 @@ const fullKey = (id: string, spelling: string, book: string | null) => `full:${i
 const progressKey = (id: string, scope: string, word: string) => `progress:${id}:${scope}:${word}`;
 export function isOfflinePage() { return typeof location !== "undefined" && location.pathname === "/offline"; }
 export function offlineHref(path: string) { const u = new URL(path, location.origin); u.searchParams.set("route", u.pathname); return `/offline?${u.searchParams}`; }
-export function navigateStudy(path: string, replace: (url: string) => void) { if (isOfflinePage() || !navigator.onLine || offlineNetwork) location.replace(offlineHref(path)); else replace(path); }
+export function navigateStudy(path: string, replace: (url: string) => void) { if (!navigator.onLine || offlineNetwork) location.replace(offlineHref(path)); else replace(path); }
+export function isOfflineNetwork() { return offlineNetwork; }
 export function offlineOwner() { return account?.id; }
 export async function savedOfflineUser() { return dbGet<ShellUser>("account"); }
 export async function activateOffline(user: ShellUser) {
   account = { ...user, settings: { ...user.settings, extToken: "" } };
+  await initOfflineControls((await dbGet<OfflineStatus>(`status:${user.id}`))?.paused);
   await dbPut("account", account);
   await dbPut(`user:${user.id}`, account);
 }
 export async function offlineStatus(): Promise<OfflineStatus> {
-  if (!account) return initialStatus;
+  if (!account) return { ...initialStatus, connected: navigator.onLine && !offlineNetwork };
   const s = await dbGet<OfflineStatus>(`status:${account.id}`) || initialStatus;
   const pending = (await dbAll<Outbox>("outbox")).filter((r) => r.userId === account!.id).length;
-  return { ...s, pending };
+  const controls = await offlineControls();
+  return { ...s, ...controls, pending, connected: navigator.onLine && !offlineNetwork, syncing, syncedAt: await dbGet<number>(`synced:${account.id}`), phase: !controls.enabled ? "离线功能已关闭" : controls.paused ? "下载已暂停" : s.phase };
 }
 async function status(patch: Partial<OfflineStatus>) {
   if (!account) return;
@@ -58,7 +63,10 @@ async function status(patch: Partial<OfflineStatus>) {
   window.dispatchEvent(new Event("voca-offline-status"));
 }
 async function json<T>(url: string): Promise<T> {
-  const r = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(45000) });
+  let r: Response;
+  try { r = await fetch(url, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(45000) }); }
+  catch (e) { markOfflineNetwork(true); throw e; }
+  markOfflineNetwork(false);
   if (!r.ok) throw new Error(r.status === 401 ? "登录已过期，答题已保留，请联网登录后同步" : `下载暂未完成（${r.status}），稍后会继续`);
   return r.json();
 }
@@ -68,15 +76,16 @@ function audioUrl(text: string, sentence = false) {
 }
 const voice = () => `${account!.settings.accent}_${account!.settings.voice}`;
 async function saveAudio(url: string) {
+  if (!await canDownload()) throw new DownloadStopped();
   const c = await caches.open(AUDIO_CACHE);
   const key = audioCacheKey(url);
   if (await c.match(key)) return;
-  const r = await fetch(url, { signal: AbortSignal.timeout(30000) });
-  if (!r.ok || !(r.headers.get("Content-Type") || "").startsWith("audio/")) throw new Error("部分发音暂时下载失败，联网后会继续补齐");
-  // Fully consume the response before marking a word ready.
-  const blob = await r.blob();
+  const blob = await download(url, async (r) => {
+    if (!(r.headers.get("Content-Type") || "").startsWith("audio/")) throw new Error("部分发音暂时下载失败，联网后会继续补齐");
+    return r.blob();
+  }, 30000);
   if (blob.size < 100) throw new Error("发音文件不完整，稍后会重试");
-  await c.put(key, new Response(blob, { headers: { "Content-Type": r.headers.get("Content-Type")! } }));
+  await resourceWrite(() => c.put(key, new Response(blob, { headers: { "Content-Type": blob.type || "audio/mpeg", "Content-Length": String(blob.size) } })));
 }
 function audioCacheKey(url: string) {
   const u = new URL(url, location.origin);
@@ -93,14 +102,15 @@ async function ensureFull(target: Target, force = false): Promise<Full> {
   const prior = fetching.get(k);
   if (prior) return prior;
   const task = fullSlot(async () => {
+    if (!await canDownload()) throw new DownloadStopped();
     if (account?.id !== user.id) throw new Error("账号已切换，停止旧账号下载");
     let entry = await dbGet<Full>(k);
     // Refresh daily and after explicit collection / generation changes.
     if (force || !entry || Date.now() - entry.saved > 86400000) {
-      const detail = await json<WordDetail>(`/api/words/${encodeURIComponent(target.spelling)}?date=${day()}${target.bookId ? `&book=${encodeURIComponent(target.bookId)}` : ""}`);
+      const detail = await download<WordDetail>(`/api/words/${encodeURIComponent(target.spelling)}?date=${day()}${target.bookId ? `&book=${encodeURIComponent(target.bookId)}` : ""}`, (r) => r.json());
       if (account?.id !== user.id) throw new Error("账号已切换，停止旧账号下载");
       entry = { detail, saved: Date.now() };
-      await dbPut(k, entry);
+      await resourceWrite(() => dbPut(k, entry));
     }
     const audio = await caches.open(AUDIO_CACHE);
     const clips = [audioUrl(target.spelling), ...entry.detail.view.examples.filter((e) => e.en).map((e) => audioUrl(e.en, true))];
@@ -110,7 +120,7 @@ async function ensureFull(target: Target, force = false): Promise<Full> {
       await saveAudio(audioUrl(target.spelling));
       for (const ex of entry.detail.view.examples) if (ex.en) await saveAudio(audioUrl(ex.en, true));
       entry.audioReady = voice();
-      await dbPut(k, entry);
+      await resourceWrite(() => dbPut(k, entry));
     }
     return entry;
   }).finally(() => fetching.delete(k));
@@ -122,10 +132,10 @@ async function dictionary() {
   let next = sync.cursor;
   let until = sync.until;
   do {
-    if (!navigator.onLine || (await offlineStatus()).paused) return;
-    const page = await json<{ words: Basic[]; total: number; until: string; next: string | null }>(`/api/offline/dictionary?since=${encodeURIComponent(sync.since)}${until ? `&until=${encodeURIComponent(until)}` : ""}${next ? `&cursor=${encodeURIComponent(next)}` : ""}`);
+    if (!await canDownload()) throw new DownloadStopped();
+    const page = await download<{ words: Basic[]; total: number; until: string; next: string | null }>(`/api/offline/dictionary?since=${encodeURIComponent(sync.since)}${until ? `&until=${encodeURIComponent(until)}` : ""}${next ? `&cursor=${encodeURIComponent(next)}` : ""}`, (r) => r.json());
     until = page.until;
-    await dbBatch(page.words.map((w) => [w.spelling, w]), "words");
+    await resourceWrite(() => dbBatch(page.words.map((w) => [w.spelling, w]), "words"));
     next = page.next || undefined;
     await dbPut("dictionary-sync", next ? { since: sync.since, until, cursor: next } : { since: until });
     const words = await dbAll<Basic>("words");
@@ -133,7 +143,7 @@ async function dictionary() {
   } while (next);
 }
 export async function refreshOfflinePlan() {
-  if (!account || !navigator.onLine || refreshing) return;
+  if (!account || !navigator.onLine || refreshing || !(await offlineControls()).enabled) return;
   refreshing = true;
   try {
     const userId = account.id;
@@ -150,11 +160,11 @@ export async function refreshOfflinePlan() {
   } finally { refreshing = false; }
 }
 export async function prepareOffline() {
-  if (!account || !navigator.onLine) return;
+  if (!account || !await canDownload()) return;
   if (preparing) return preparing;
   const userId = account.id;
   preparing = (async () => {
-    if ((await offlineStatus()).paused) return;
+    if (!await canDownload()) return;
     await status({ phase: "更新学习包", error: undefined });
     await refreshOfflinePlan();
     const prepareTargets = async (): Promise<void> => {
@@ -169,15 +179,15 @@ export async function prepareOffline() {
       let done = 0;
       await status({ phase: "准备完整学习包与发音", full: 0, fullTotal: targets.length });
       for (const t of targets) {
-        if (!navigator.onLine || account?.id !== userId || (await offlineStatus()).paused) return;
+        if (!await canDownload() || account?.id !== userId) throw new DownloadStopped();
         if (startedRevision !== revision) return prepareTargets();
         try { await ensureFull(t); done++; }
-        catch (e) { await status({ error: (e as Error).message }); }
+        catch (e) { if (e instanceof DownloadStopped || !await canDownload()) throw new DownloadStopped(); await status({ error: (e as Error).message }); }
         await status({ full: done });
       }
     };
     await prepareTargets();
-    if ((await offlineStatus()).paused) return;
+    if (!await canDownload()) return;
     await tidyOfflineResources();
     await dictionary();
     const words = await dbAll<Basic>("words");
@@ -197,7 +207,7 @@ export async function prepareOffline() {
     let failures = 0;
     // A small pool avoids flooding TTS / the phone. Each successful clip is a resumable checkpoint.
     for (let i = 0; i < words.length; i += 3) {
-      if (!navigator.onLine || account?.id !== userId || (await offlineStatus()).paused) return;
+      if (!await canDownload() || account?.id !== userId) throw new DownloadStopped();
       if (revision !== seenRevision) { await prepareTargets(); seenRevision = revision; }
       if (i % 90 === 0) await spaceCheck();
       const results = await Promise.allSettled(words.slice(i, i + 3).map((w) => saveAudio(audioUrl(w.spelling))));
@@ -209,7 +219,7 @@ export async function prepareOffline() {
     const s = await offlineStatus();
     if (!failures) await dbPut(stampKey, { count: words.length, at: Date.now() });
     await status({ phase: failures || s.full < s.fullTotal ? "离线资料仍有缺项，联网时继续补齐" : "离线资料已准备", ...(failures ? { error: `${failures} 个发音稍后重试` } : {}) });
-  })().catch(async (e) => { await status({ phase: "稍后继续准备", error: (e as Error).message }); }).finally(() => { preparing = null; });
+  })().catch(async (e) => { if (!await canDownload() || e instanceof DownloadStopped) return; await status({ phase: "稍后继续准备", error: (e as Error).message }); }).finally(() => { preparing = null; });
   return preparing;
 }
 async function pruneFull() {
@@ -224,8 +234,46 @@ async function pruneFull() {
     tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
   });
 }
-export async function pauseOffline(paused: boolean) { await status({ paused, phase: paused ? "下载已暂停" : "继续准备" }); if (!paused) void prepareOffline(); }
+export async function changeOfflineControls(patch: { enabled?: boolean; paused?: boolean }) {
+  const next = await setOfflineControls(patch);
+  await status({ paused: !next.enabled || next.paused, error: undefined, phase: next.enabled ? next.paused ? "下载已暂停" : "继续准备" : "离线功能已关闭" });
+  if (next.enabled && !next.paused) {
+    if (preparing) void preparing.finally(() => { void prepareOffline(); });
+    else void prepareOffline();
+  }
+}
 export async function persistOfflineStorage() { const persistent = await navigator.storage?.persist?.() || false; await status({ persistent }); return persistent; }
+let usageReading: Promise<number> | null = null;
+let usageSnapshot = { at: 0, bytes: 0 };
+const resourceSizes = new Map<string, number>();
+/** Measure only offline payloads, not Chromium's HTTP/code caches or pending answers. */
+export async function offlineResourceBytes(force = false): Promise<number> {
+  if (force) { if (usageReading) await usageReading; usageSnapshot.at = 0; }
+  if (Date.now() - usageSnapshot.at < 20000) return usageSnapshot.bytes;
+  if (usageReading) return usageReading;
+  usageReading = (async () => {
+    const [words, records] = await Promise.all([dbAll<Basic>("words"), dbAll<Full>()]);
+    let bytes = new Blob([JSON.stringify(words), JSON.stringify(records.filter((r) => r?.detail))]).size;
+    const cache = await caches.open(AUDIO_CACHE);
+    for (const key of await cache.keys()) {
+      const known = resourceSizes.get(key.url); if (known != null) { bytes += known; continue; }
+      const r = await cache.match(key); if (!r) continue;
+      const length = Number(r.headers.get("Content-Length"));
+      const size = length > 0 ? length : (await r.blob()).size;
+      resourceSizes.set(key.url, size); bytes += size;
+    }
+    usageSnapshot = { at: Date.now(), bytes };
+    return bytes;
+  })().finally(() => { usageReading = null; });
+  return usageReading;
+}
+export async function maintainOfflineResources() {
+  if (!(await offlineControls()).enabled || !account) return;
+  if (Date.now() - (await dbGet<number>("offline-maintained") || 0) < 86400000) return;
+  await persistOfflineStorage().catch(() => false);
+  await tidyOfflineResources();
+  await dbPut("offline-maintained", Date.now());
+}
 export async function markShellReady() { await status({ shell: true }); }
 /** Full texts have a seven-day grace period; remove only unreferenced sentence audio. */
 export async function tidyOfflineResources() {
@@ -250,29 +298,31 @@ export async function tidyOfflineResources() {
   return removed;
 }
 async function pin(targets: Target[]) {
-  if (!account) return;
+  if (!account || !(await offlineControls()).enabled) return;
+  if ((await offlineControls()).paused) targets = targets.map((t) => ({ wordId: t.wordId, spelling: t.spelling, bookId: t.bookId, scope: t.scope, kind: t.kind, progress: t.progress }));
   const old = await dbGet<Target[]>(`pins:${account.id}`) || [];
   const unique = new Map<string, Target>();
   for (const t of [...targets, ...old]) { const k = fullKey(account.id, t.spelling, t.bookId); if (!unique.has(k)) unique.set(k, t); }
   await dbPut(`pins:${account.id}`, [...unique.values()].slice(0, 200));
   revision++;
-  if (navigator.onLine) for (const t of targets.slice(0, 30)) void ensureFull(t).catch(() => {});
+  if (await canDownload()) for (const t of targets.slice(0, 30)) void ensureFull(t).catch(() => {});
 }
 export async function rememberResponse(path: string, data: unknown, method: string, body?: unknown) {
   if (!account) return;
   const u = new URL(path, location.origin);
   const d = data as Record<string, unknown>;
+  const controls = await offlineControls();
   if (method === "GET" && u.pathname === "/api/study/today" && Array.isArray(d?.items)) {
     const plan = await dbGet<Plan>(pk(account.id));
     await pin((d.items as QueueItem[]).map((w) => ({ ...w, bookId: (d.bookId as string) || null, scope: plan?.scope || "" })));
   }
-  if (method === "GET" && /^\/api\/words\/[^/]+$/.test(u.pathname) && d?.view) {
+  if (method === "GET" && /^\/api\/words\/[^/]+$/.test(u.pathname) && d?.view && controls.enabled && !controls.paused) {
     const detail = data as WordDetail;
     const bookId = u.searchParams.get("book") || account.currentWordbookId;
     const k = fullKey(account.id, detail.spelling, bookId);
     const old = await dbGet<Full>(k);
     const sameExamples = old && JSON.stringify(old.detail.view.examples.map((e) => e.en).sort()) === JSON.stringify(detail.view.examples.map((e) => e.en).sort());
-    await dbPut(k, { detail, saved: Date.now(), ...(sameExamples ? { audioReady: old.audioReady } : {}) });
+    await resourceWrite(() => dbPut(k, { detail, saved: Date.now(), ...(sameExamples ? { audioReady: old.audioReady } : {}) }));
     await pin([{ wordId: detail.id, spelling: detail.spelling, bookId, scope: detail.ownProgress ? bookId || "" : "", kind: detail.progress.status === "new" ? "new" : "review", progress: detail.progress }]);
   }
   if (method === "GET" && u.pathname === "/api/study/session") await dbPut(`sessions:${account.id}`, data);
@@ -289,7 +339,7 @@ async function progressOf(t: Target) {
   return local?.progress || t.progress || (await dbGet<Full>(fullKey(account!.id, t.spelling, t.bookId)))?.detail.progress || { ...NEW_PROGRESS };
 }
 export async function offlineResponse(path: string): Promise<unknown | undefined> {
-  if (!account) return undefined;
+  if (!account || !(await offlineControls()).enabled) return undefined;
   const u = new URL(path, location.origin);
   const plan = await dbGet<Plan>(pk(account.id));
   if (u.pathname === "/api/me") return account;
@@ -349,7 +399,7 @@ export async function offlineResponse(path: string): Promise<unknown | undefined
   }
   return undefined;
 }
-export function markOfflineNetwork(value: boolean) { offlineNetwork = value; }
+export function markOfflineNetwork(value: boolean) { if (offlineNetwork === value) return; offlineNetwork = value; window.dispatchEvent(new Event("voca-offline-status")); }
 export function rateKey(userId: string, body: unknown) { return `${userId}:${JSON.stringify(body)}`; }
 export function queueRate(userId: string, input: unknown): Promise<Outbox> {
   const job = enqueueChain.catch(() => {}).then(() => queueRateInner(userId, input));
@@ -395,6 +445,7 @@ export async function ackRate(row: Outbox) {
   // ACK is retained until the legacy localStorage mirror has been reconciled.
   await dbPut(row.key, { userId: row.userId, key: row.key }, "acks");
   await dbDelete(row.key, "outbox");
+  if (!(await dbAll<Outbox>("outbox")).some((r) => r.userId === row.userId)) await dbPut(`synced:${row.userId}`, Date.now());
   window.dispatchEvent(new Event("voca-offline-status"));
 }
 export async function registerRateSync() {
@@ -419,8 +470,11 @@ export async function syncOfflineRates() {
   const owner = account.id;
   const started = Date.now();
   const work = async () => {
+    syncing = true; window.dispatchEvent(new Event("voca-offline-status"));
+    try {
     const me = await json<{ id: string }>("/api/me");
     if (me.id !== owner) return;
+    markOfflineNetwork(false);
     await reconcileRateMirror(owner);
     const rows = (await dbAll<Outbox>("outbox")).filter((r) => r.userId === owner).sort((a, b) => a.created - b.created);
     for (const row of rows) {
@@ -435,7 +489,10 @@ export async function syncOfflineRates() {
       const db = await import("./offline-store").then((m) => m.offlineDb());
       await new Promise<void>((resolve, reject) => { const tx = db.transaction("kv", "readwrite"); const r = tx.objectStore("kv").openCursor(); r.onsuccess = () => { const c = r.result; if (!c) return; if (String(c.key).startsWith(`progress:${owner}:`) && (c.value as { at: number }).at < started) c.delete(); c.continue(); }; tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); });
       await status({ lastSync: Date.now() });
+      await dbPut(`synced:${owner}`, Date.now());
     }
+    } catch (e) { if (e instanceof TypeError || e instanceof DOMException) markOfflineNetwork(true); throw e; }
+    finally { syncing = false; window.dispatchEvent(new Event("voca-offline-status")); }
   };
   if (navigator.locks) await navigator.locks.request("voca-rate-sync", work); else await work();
 }
