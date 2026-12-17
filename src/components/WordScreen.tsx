@@ -29,9 +29,42 @@ export default function WordScreen({ mode, spelling, initial, initialError = "" 
     } catch (e) { setErr((e as Error).message); return null; }
   }, [spelling, bookId]);
 
-  const close = useCallback(() => {
-    router.back();
+  const fromUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("voca_word_from");
+      if (saved && !saved.startsWith("/word/")) {
+        fromUrlRef.current = saved;
+        router.prefetch(saved);
+        return;
+      }
+      if (document.referrer) {
+        const ref = new URL(document.referrer);
+        if (ref.origin === window.location.origin && !ref.pathname.startsWith("/word/")) {
+          const url = ref.pathname + ref.search;
+          fromUrlRef.current = url;
+          router.prefetch(url);
+        }
+      }
+    } catch { /* ignore */ }
   }, [router]);
+
+  const close = useCallback(() => {
+    if (mode === "overlay") {
+      router.back();
+      return;
+    }
+    const from = fromUrlRef.current;
+    if (from) {
+      router.replace(from);
+      return;
+    }
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.replace("/home");
+    }
+  }, [mode, router]);
 
   useEffect(() => {
     if (!closing) return;

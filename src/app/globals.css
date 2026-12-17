@@ -733,13 +733,22 @@ textarea.input.note-input{min-height:220px;font-size:16px;line-height:1.6}
 .bubei-dict-tabs button{
   position:relative;border:0;background:transparent;color:var(--muted);
   font-size:15px;font-weight:500;padding:10px 0 12px;cursor:pointer;white-space:nowrap;
+  transition:color .18s ease;
 }
 .bubei-dict-tabs button.active{color:var(--text);font-weight:600}
+.bubei-dict-tabs button::after{
+  content:"";position:absolute;left:50%;transform:translateX(-50%) scaleX(0);bottom:0;
+  width:18px;height:3px;border-radius:999px;background:var(--primary);opacity:0;
+  transition:transform .22s cubic-bezier(.22,1,.36,1),opacity .18s ease;
+}
 .bubei-dict-tabs button.active::after{
-  content:"";position:absolute;left:50%;transform:translateX(-50%);bottom:0;
-  width:16px;height:3px;border-radius:999px;background:var(--primary);
+  transform:translateX(-50%) scaleX(1);opacity:1;
 }
 .bubei-dict-panel{padding-top:18px}
+.bubei-dict-panel.dict-tab-next{animation:dict-slide-next .2s cubic-bezier(.22,1,.36,1)}
+.bubei-dict-panel.dict-tab-prev{animation:dict-slide-prev .2s cubic-bezier(.22,1,.36,1)}
+@keyframes dict-slide-next{0%{opacity:0;transform:translateX(14px)}100%{opacity:1;transform:translateX(0)}}
+@keyframes dict-slide-prev{0%{opacity:0;transform:translateX(-14px)}100%{opacity:1;transform:translateX(0)}}
 .bubei-dict-phrases{display:flex;flex-direction:column;gap:10px;padding-bottom:16px;margin-bottom:14px;border-bottom:1px solid rgba(255,255,255,.07)}
 .bubei-dict-phrase .en{font-size:15px;font-weight:600;color:var(--text)}
 .bubei-dict-phrase .zh{font-size:13px;color:var(--muted);margin-top:2px}

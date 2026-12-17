@@ -8,13 +8,16 @@ import { addWordsToMyWordsAndReset, getMyWordSources, type WordSource } from "@/
 import { getSettings } from "@/lib/settings";
 import { wordCore } from "@/lib/word-view";
 import { deriveStatus, pieProgress } from "@/lib/status";
+import { retrievability } from "@/lib/scheduler";
+import { fromDate, resolveToday } from "@/lib/dates";
 
 /**
  * 统一的「我的生词」接口：
  * 汇总用户所有非内置词库（网页标星、导入生词本、后续浏览器/手机划词）里的去重单词，
  * 按最新加入倒序展示。
  */
-export const GET = withUser(async (_req, _ctx, user) => {
+export const GET = withUser(async (req, _ctx, user) => {
+  const today = resolveToday(new URL(req.url).searchParams.get("date"));
   const [books, settings, currentId, sources] = await Promise.all([
     prisma.wordbook.findMany({
       where: { ownerId: user.id, type: { not: "builtin" } },
@@ -48,7 +51,7 @@ export const GET = withUser(async (_req, _ctx, user) => {
           translation: true,
           progress: {
             where: { userId: user.id, scope: GLOBAL_SCOPE },
-            select: { status: true, interval: true, difficulty: true, reps: true, lapses: true },
+            select: { status: true, interval: true, stability: true, difficulty: true, reps: true, lapses: true, dueDate: true, lastReview: true },
             take: 1,
           },
         },
@@ -69,6 +72,8 @@ export const GET = withUser(async (_req, _ctx, user) => {
     pie: number;
     source: WordSource;
     difficulty: number | null;
+    stability: number | null;
+    retrievability: number | null;
     lapses: number;
     isLeech: boolean;
   }> = [];
@@ -84,6 +89,23 @@ export const GET = withUser(async (_req, _ctx, user) => {
     }
     const core = wordCore({ translation: r.word.translation }, null);
     const diff = prog?.difficulty != null ? Number(prog.difficulty.toFixed(1)) : null;
+    const stab = prog?.stability != null ? Number(prog.stability.toFixed(2)) : null;
+    const retr = prog && st === "learning" && prog.stability != null
+      ? retrievability(
+          {
+            interval: prog.interval,
+            stability: prog.stability,
+            difficulty: prog.difficulty,
+            reps: prog.reps,
+            lapses: prog.lapses,
+            status: st,
+            dueDate: fromDate(prog.dueDate),
+            lastReview: fromDate(prog.lastReview),
+          },
+          {},
+          today,
+        )
+      : null;
     const lapses = prog?.lapses ?? 0;
     const reps = prog?.reps ?? 0;
     const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
@@ -95,9 +117,11 @@ export const GET = withUser(async (_req, _ctx, user) => {
       pos: core.pos,
       def: core.def ?? "",
       status: st,
-      pie: pieProgress(deriveStatus({ progressStatus: st }), prog?.interval ?? 0),
+      pie: pieProgress(deriveStatus({ progressStatus: st }), prog?.stability ?? prog?.interval ?? 0),
       source: sources[r.word.id] ?? "import",
       difficulty: diff,
+      stability: stab,
+      retrievability: retr != null ? Number(retr.toFixed(4)) : null,
       lapses,
       isLeech,
     });

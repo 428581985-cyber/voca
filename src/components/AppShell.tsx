@@ -29,6 +29,11 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
 
   useEffect(() => {
     setNavLoading(false);
+    if (pathname && !pathname.startsWith("/word/")) {
+      try {
+        sessionStorage.setItem("voca_word_from", pathname + window.location.search);
+      } catch { /* ignore */ }
+    }
   }, [pathname]);
 
   // 切回标签页时自动比对云端 /api/version，避免对着旧缓存页面测试反馈

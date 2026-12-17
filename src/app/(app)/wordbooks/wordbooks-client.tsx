@@ -44,6 +44,8 @@ type MyWord = {
   pie: number;
   source: WordSource;
   difficulty?: number | null;
+  stability?: number | null;
+  retrievability?: number | null;
   lapses?: number;
   isLeech?: boolean;
 };
@@ -62,7 +64,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const [myIsCurrent, setMyIsCurrent] = useState(cachedMy?.isCurrent ?? false);
   const [quickInput, setQuickInput] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | "leech" | WordSource>("all");
-  const [sortBy, setSortBy] = useState<"newest" | "difficulty" | "mastery" | "alpha">("newest");
+  const [sortBy, setSortBy] = useState<"newest" | "forget" | "stability" | "difficulty" | "alpha">("newest");
   const [adding, setAdding] = useState(false);
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
@@ -104,6 +106,13 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
       if (v !== null && /^[0-2]$/.test(v)) saved = Number(v);
     } catch { /* ignore */ }
     setTabState(saved ?? (books.some((b) => b.isCurrent) ? 0 : 1));
+    try {
+      const y = Number(sessionStorage.getItem("voca_wordbooks_scroll") ?? 0);
+      if (y > 0) {
+        sessionStorage.removeItem("voca_wordbooks_scroll");
+        requestAnimationFrame(() => window.scrollTo(0, y));
+      }
+    } catch { /* ignore */ }
   }, [books, me]);
 
   const setTab = (i: number) => {
@@ -179,11 +188,20 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
       if (!q) return true;
       return w.spelling.toLowerCase().includes(q) || w.def.includes(q);
     });
+    if (sortBy === "forget") {
+      // 最易忘：按当前 FSRS 保持率 R(t) 从低到高（已学在学词排前，未开始新词排后）
+      return [...list].sort((a, b) => {
+        const ra = a.retrievability ?? 2;
+        const rb = b.retrievability ?? 2;
+        if (ra !== rb) return ra - rb;
+        return (b.difficulty ?? -1) - (a.difficulty ?? -1);
+      });
+    }
+    if (sortBy === "stability") {
+      return [...list].sort((a, b) => (b.stability ?? -1) - (a.stability ?? -1) || b.pie - a.pie);
+    }
     if (sortBy === "difficulty") {
       return [...list].sort((a, b) => (b.difficulty ?? -1) - (a.difficulty ?? -1) || (b.lapses ?? 0) - (a.lapses ?? 0));
-    }
-    if (sortBy === "mastery") {
-      return [...list].sort((a, b) => b.pie - a.pie);
     }
     if (sortBy === "alpha") {
       return [...list].sort((a, b) => a.spelling.localeCompare(b.spelling));
@@ -298,7 +316,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                     ))}
                   </div>
                   <div className="mywords-sort-group">
-                    {([["newest", "最新"], ["difficulty", "难度"], ["mastery", "掌握度"], ["alpha", "A-Z"]] as const).map(([k, label]) => (
+                    {([["newest", "最新"], ["forget", "最易忘"], ["stability", "熟练度"], ["difficulty", "难度"], ["alpha", "A-Z"]] as const).map(([k, label]) => (
                       <button
                         key={k}
                         type="button"
@@ -323,7 +341,13 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                           router.prefetch(`/word/${encodeURIComponent(w.spelling)}`);
                           prefetchWord(w.spelling, settings.accent);
                         }}
-                        onClick={() => router.push(`/word/${encodeURIComponent(w.spelling)}`)}
+                        onClick={() => {
+                          try {
+                            sessionStorage.setItem("voca_word_from", window.location.pathname + window.location.search);
+                            sessionStorage.setItem("voca_wordbooks_scroll", String(window.scrollY));
+                          } catch { /* ignore */ }
+                          router.push(`/word/${encodeURIComponent(w.spelling)}`);
+                        }}
                       >
                         <svg className={`myword-pie-svg st-${w.status}`} viewBox="0 0 20 20" aria-hidden>
                           <circle className="pie-ring" cx="10" cy="10" r="8" />

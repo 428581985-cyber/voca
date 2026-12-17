@@ -81,6 +81,14 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
   const [peek, setPeek] = useState<string | null>(null);
   const [peekRect, setPeekRect] = useState<DOMRect | null>(null);
   const [tab, setTab] = useState(0);
+  const [tabDir, setTabDir] = useState<"next" | "prev">("next");
+  const switchDictTab = useCallback((nextIdx: number) => {
+    setTab((cur) => {
+      if (nextIdx === cur) return cur;
+      setTabDir(nextIdx > cur ? "next" : "prev");
+      return nextIdx;
+    });
+  }, []);
   const [open, setOpen] = useState<Partial<Record<FoldKey, boolean>>>({});
   const [expanded, setExpanded] = useState(false);
   const [allHistory, setAllHistory] = useState(false);
@@ -339,23 +347,50 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
   if (synGroups.length > 0) subTabs.push({ key: "synonyms", label: "近义" });
   const activeSub = subTabs.some((t) => t.key === subTab) ? subTab : subTabs[0]?.key;
 
-  // 答案页绑定 , / .（逗号/句号，兼容中英文输入法）左右切换底部拓展卡 Tab
+  const dictTabCount =
+    1 +
+    (phraseItems.length > 0 ? 1 : 0) +
+    (derivedItems.length > 0 ? 1 : 0) +
+    (hasRoot || mnemonicText ? 1 : 0) +
+    (synGroups.length > 0 ? 1 : 0);
+
+  // 答案页与独立查词页均绑定 , / .（逗号/句号，兼容中英文输入法）左右切换 Tab
   useEffect(() => {
-    if (!studyMode || subTabs.length <= 1) return;
+    if (studyMode) {
+      if (subTabs.length <= 1) return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const t = e.target as HTMLElement;
+        if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
+        const isLeft = e.code === "Comma" || e.key === "," || e.key === "，";
+        const isRight = e.code === "Period" || e.key === "." || e.key === "。";
+        if (!isLeft && !isRight) return;
+        e.preventDefault();
+        const curIdx = Math.max(0, subTabs.findIndex((x) => x.key === activeSub));
+        const nextIdx = isRight ? (curIdx + 1) % subTabs.length : (curIdx - 1 + subTabs.length) % subTabs.length;
+        setSubTab(subTabs[nextIdx].key);
+      };
+      document.addEventListener("keydown", onKey);
+      return () => document.removeEventListener("keydown", onKey);
+    }
+    if (dictTabCount <= 1) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       const isLeft = e.code === "Comma" || e.key === "," || e.key === "，";
       const isRight = e.code === "Period" || e.key === "." || e.key === "。";
       if (!isLeft && !isRight) return;
       e.preventDefault();
-      const curIdx = Math.max(0, subTabs.findIndex((x) => x.key === activeSub));
-      const nextIdx = isRight ? (curIdx + 1) % subTabs.length : (curIdx - 1 + subTabs.length) % subTabs.length;
-      setSubTab(subTabs[nextIdx].key);
+      setTab((cur) => {
+        const nextIdx = isRight ? (cur + 1) % dictTabCount : (cur - 1 + dictTabCount) % dictTabCount;
+        setTabDir(isRight ? "next" : "prev");
+        return nextIdx;
+      });
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [studyMode, subTabs, activeSub]);
+  }, [studyMode, subTabs, activeSub, dictTabCount]);
 
   if (studyMode) {
     const knowCount = history.filter((h) => h.r === "know" || h.r === "master").length;
@@ -712,11 +747,11 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
         <div className="bubei-dict-tabs" role="tablist">
           {dictTabs.map((t, i) => (
-            <button key={t.key} type="button" role="tab" aria-selected={i === tab} className={i === tab ? "active" : ""} onClick={() => setTab(i)}>{t.label}</button>
+            <button key={t.key} type="button" role="tab" aria-selected={i === tab} className={i === tab ? "active" : ""} onClick={() => switchDictTab(i)}>{t.label}</button>
           ))}
         </div>
 
-        <div className="bubei-dict-panel">
+        <div key={curDictTab} className={"bubei-dict-panel dict-tab-" + tabDir}>
           {curDictTab === "examples" && (
             <div className="bubei-dict-examples">
               {v.examples.length > 0 ? v.examples.map((e, i) => (
