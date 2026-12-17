@@ -225,11 +225,22 @@ function Done() {
           {summaryMode === "review" ? "本组已复习" : "本组已学"} <b>{totalDone}</b> 词
           {masteredCount > 0 && <> · 标熟 <b>{masteredCount}</b> 词</>}
         </div>
-        <div className={"summary-actions" + (hasMore === false ? " single" : "")} aria-busy={hasMore === null}>
+        <div className={"summary-actions" + (hasMore === false && summaryMode !== "review" ? " single" : "")} aria-busy={hasMore === null}>
           {hasMore === null ? <span className="summary-action-placeholder" aria-hidden /> : hasMore === false ? (
-            <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
-              {summaryMode === "review" ? "今日复习已完成 · 休息一下" : "今日已全部学完 · 休息一下"}
-            </Link>
+            summaryMode === "review" ? (
+              <>
+                <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
+                  今日复习已完成 · 休息一下
+                </Link>
+                <Link ref={restActionRef} className="summary-btn ghost" href="/study?mode=review&free=1" title="按遗忘风险继续自由巩固一组">
+                  自由巩固一组
+                </Link>
+              </>
+            ) : (
+              <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
+                今日已全部学完 · 休息一下
+              </Link>
+            )
           ) : (
             <>
               <Link ref={primaryActionRef} className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : summaryMode === "all" ? "/study" : "/study?mode=learn"} aria-keyshortcuts="Space" title={summaryMode === "review" ? "继续复习（空格）" : "再学一组（空格）"}>

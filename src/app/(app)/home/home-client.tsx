@@ -83,6 +83,11 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
                   <span className="bubei-card-num">{data.stats.reviewCount}</span>
                 </Link>
               </div>
+              {data.stats.reviewCount >= 200 && (
+                <p style={{ margin: "10px 0 0", textAlign: "center", fontSize: 12, color: "rgba(240,163,94,.78)" }}>
+                  待复习较多，建议先清复习再学新词
+                </p>
+              )}
             </div>
           </>
         )}

@@ -13,7 +13,7 @@ type Basic = { id: string; spelling: string; display: string | null; phonetic: s
 type Target = Partial<QueueItem> & { wordId: string; spelling: string; bookId: string | null; scope: string; kind: "new" | "review"; progress?: ProgressState };
 type Plan = { today: string; bookId: string | null; scope: string; settings: ShellUser["settings"]; targets: Target[]; nextNewIds?: string[]; scheduler: SchedulerOptions; excluded: Array<{ wordId: string; scope: string; status: string }> };
 type Full = { detail: WordDetail; saved: number; audioReady?: string };
-type Rate = { wordId: string; result: RateResult; clientTs?: string; date?: string; wordbookId?: string; practice?: boolean; lapsed?: boolean; practiceRated?: boolean; offlineBaseReps?: number; preview?: boolean };
+type Rate = { wordId: string; result: RateResult; clientTs?: string; date?: string; wordbookId?: string; practice?: boolean; lapsed?: boolean; easy?: boolean; practiceRated?: boolean; offlineBaseReps?: number; preview?: boolean };
 export type Outbox = { key: string; userId: string; body: Rate; created: number; baseReps: number };
 export type OfflineStatus = { phase: string; basic: number; basicTotal: number; full: number; fullTotal: number; audio: number; audioTotal: number; pending: number; lastSync?: number; error?: string; paused?: boolean; enabled?: boolean; persistent?: boolean; shell?: boolean; connected?: boolean; syncing?: boolean; syncedAt?: number };
 export const AUDIO_CACHE = "voca-audio-v1";
@@ -424,16 +424,9 @@ async function queueRateInner(userId: string, input: unknown): Promise<Outbox> {
   const updates: [string, unknown][] = [];
   if (!body.preview) {
     let next = p;
-    if (body.practice) {
-      const practiceKey = `practice:${userId}:${body.clientTs}`;
-      const prior = await dbGet<{ passed: boolean; delta: number }>(practiceKey);
-      if (!prior || (prior.passed && body.result === "fuzzy")) {
-        const before = p.difficulty ?? INITIAL_DIFFICULTY;
-        const difficulty = prior ? correctPracticeDifficulty(before, prior.delta) : practiceDifficulty(before, body.result === "know");
-        next = { ...p, difficulty };
-        updates.push([practiceKey, { passed: body.result === "know", delta: (prior?.delta || 0) + difficulty - before }]);
-      }
-    } else { next = applyRating(p, body.result, body.date || day(), { ...plan?.scheduler, lapsed: body.lapsed }).progress; if (body.practiceRated) next.difficulty = p.difficulty; }
+    if (!body.practice) {
+      next = applyRating(p, body.result, body.date || day(), { ...plan?.scheduler, lapsed: body.lapsed, easy: body.easy }).progress;
+    }
     updates.push([k, { progress: next, at: row.created }]);
   }
   // The answer and its local progress become durable together, including on abrupt closure.

@@ -489,7 +489,7 @@ export default function WordbookClient({ initialBook, initialBookmark, initialEr
       if (!p) { next.push(r); continue; }
       const st = deriveStatus({ progressStatus: p.status });
       if (r.status !== st) { counts[r.status] = Math.max(0, (counts[r.status] ?? 0) - 1); counts[st] = (counts[st] ?? 0) + 1; }
-      if (filter === "all" || filter === st) next.push({ ...r, status: st, pie: pieProgress(st, p.interval), due: p.dueDate }); else gone++;
+      if (filter === "all" || filter === st) next.push({ ...r, status: st, pie: pieProgress(st, p.stability ?? p.interval), due: p.dueDate }); else gone++;
     }
     setRowsSync(next);
     if (cur) setDataSync({ ...cur, counts, total: cur.total - gone });

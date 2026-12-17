@@ -123,14 +123,14 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
   return { nextPool, nextId: fresh.wordId };
 }
 
-/** 按个人困难值开放复习题型，新词与遗忘词保留 4 轮辅助学习：
- * - 复习词：困难值 > 5 看词例句回忆 → ≤ 5 盲听 → ≤ 3 听音默写
+/** 按 FSRS 记忆稳定性 S 开放复习题型，新词与遗忘词保留 4 轮辅助学习：
+ * - 复习词：S < 4 天看词例句回忆 → 4 ≤ S < 15 天盲听 → S ≥ 15 天听音默写
  * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆
  */
 function taskOf(item: Item): TaskType {
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
-    return reviewTask(item.progress?.difficulty);
+    return reviewTask(item.progress?.stability);
   }
   if (item.stage === 0) return hasChoices ? "choice" : "context";
   if (item.stage === 1) return "context";
@@ -144,6 +144,7 @@ function Study() {
   const router = useRouter();
   const params = useSearchParams();
   const extra = params.get("extra") === "1";
+  const free = params.get("free") === "1";
   const modeParam = params.get("mode");
   const mode = modeParam === "learn" || modeParam === "review" ? modeParam : "all";
   const { settings, loading: meLoading } = useMe();
@@ -313,7 +314,7 @@ function Study() {
       const localSnap = readLocalSnap();
       const url = extra
         ? `/api/study/extra?date=${localToday()}`
-        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
+        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}${free ? "&free=1" : ""}`;
       // 复习每次进入都读取最新数量，不能被旧断点或悬停预取的队列锁成 20 个。
       const [cloudSync, reviewQueue] = await Promise.all([
         api<SyncResp>("/api/study/session").catch(() => null),
@@ -579,50 +580,25 @@ function Study() {
     return request;
   }, [toast, userId]);
 
-  const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false) => {
-    const res = await sendRate({ wordId: item.wordId, result: r, date: localToday(), clientTs: crypto.randomUUID(), wordbookId: bookRef.current ?? undefined, practiceRated: !!item.practiceRated, ...(lapsed ? { lapsed: true } : {}) });
+  const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false, easy = false) => {
+    const res = await sendRate({ wordId: item.wordId, result: r, date: localToday(), clientTs: crypto.randomUUID(), wordbookId: bookRef.current ?? undefined, ...(lapsed ? { lapsed: true } : {}), ...(easy ? { easy: true } : {}) });
     if (res) {
-      const latest = progressCache.current.get(item.wordId);
-      const progress = latest?.difficulty != null && r !== "reset" ? { ...res.progress, difficulty: latest.difficulty } : res.progress;
+      const progress = res.progress;
       progressCache.current.set(item.wordId, progress);
       const hit = cache.current.get(item.spelling);
       if (hit) cache.current.set(item.spelling, { ...hit, progress, labels: res.labels });
+      if (alive.current) {
+        const sync = (x: Item) => x.wordId === item.wordId ? { ...x, progress } : x;
+        setPool((prev) => prev.map(sync));
+        setSpellQueue((prev) => prev.map(sync));
+        setDetail((d) => d?.id === item.wordId ? { ...d, progress, labels: res.labels } : d);
+      }
     }
     return res;
   }, [sendRate]);
 
-  const recordPractice = useCallback((passed: boolean) => {
-    const item = curRef.current;
-    if (!item) return;
-    const key = `${item.wordId}:${step}:${spellIdx}:${spellRound}:${inGroupSpell}`;
-    const previous = practiceAttempt.current?.key === key ? practiceAttempt.current : null;
-    if (previous && (!previous.passed || passed)) return;
-    const p = progressCache.current.get(item.wordId) ?? item.progress ?? cache.current.get(item.spelling)?.progress ?? { ...NEW_PROGRESS };
-    const before = p.difficulty ?? INITIAL_DIFFICULTY;
-    const difficulty = previous ? correctPracticeDifficulty(before, previous.delta) : practiceDifficulty(before, passed);
-    const progress = { ...p, difficulty };
-    const clientTs = previous?.clientTs ?? crypto.randomUUID();
-    practiceAttempt.current = { key, clientTs, passed, delta: (previous?.delta ?? 0) + difficulty - before };
-    progressCache.current.set(item.wordId, progress);
-    const updateItem = (x: Item) => x.wordId === item.wordId ? { ...x, progress, practiceRated: true } : x;
-    setPool((prev) => prev.map(updateItem));
-    setSpellQueue((prev) => prev.map(updateItem));
-    const hit = cache.current.get(item.spelling);
-    if (hit) cache.current.set(item.spelling, { ...hit, progress });
-    setDetail((d) => d?.id === item.wordId ? { ...d, progress } : d);
-    void sendRate({ wordId: item.wordId, result: passed ? "know" : "fuzzy", practice: true, date: localToday(), clientTs, wordbookId: bookRef.current ?? undefined }).then((res) => {
-      // 只有没有更新作答时才采用服务端值，防止较慢的响应盖掉刚点的「记错了」。
-      if (!res || progressCache.current.get(item.wordId) !== progress) return;
-      progressCache.current.set(item.wordId, res.progress);
-      const latest = cache.current.get(item.spelling);
-      if (latest) cache.current.set(item.spelling, { ...latest, progress: res.progress });
-      if (!alive.current) return;
-      const sync = (x: Item) => x.wordId === item.wordId ? { ...x, progress: res.progress } : x;
-      setPool((prev) => prev.map(sync));
-      setSpellQueue((prev) => prev.map(sync));
-      setDetail((d) => d?.id === item.wordId ? { ...d, progress: res.progress } : d);
-    });
-  }, [step, spellIdx, spellRound, inGroupSpell, sendRate]);
+  // FSRS 单核下不再由单题练习直接改写 difficulty，避免污染 FSRS 曲线
+  const recordPractice = useCallback((_passed: boolean) => {}, []);
 
   const markWrong = useCallback(() => {
     recordPractice(false);
@@ -981,7 +957,8 @@ function Study() {
       counts.current.know++;
       const cachedDetail = cache.current.get(cur.spelling) ?? null;
       const estDays = estimateNextDays(cur, cachedDetail);
-      void submitServerRate({ ...cur, practiceRated: true }, "know");
+      // 听音拼写一次过属于强输出证据，映射为 FSRS Easy
+      void submitServerRate(cur, "know", false, true);
       counts.current.reviewN++;
       recordSummary(cur, cachedDetail, estDays, estDays === -1);
       const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));

@@ -18,9 +18,9 @@ export function deriveStatus(args: { progressStatus?: "new" | "learning" | "mast
   return "new";
 }
 
-/** 进度饼图填充百分比：未开始 / 未加入 0，学习中按间隔对数增长（1 天约 17%，7 天约 50%，30 天约 84%），已掌握 100 */
-export function pieProgress(status: WordStatus, interval: number, masterInterval = DEFAULT_MASTER_INTERVAL): number {
+/** 进度饼图填充百分比：未开始 / 未加入 0，学习中按 FSRS 记忆稳定性 S（无 S 时回退 interval）对数映射，已掌握 100 */
+export function pieProgress(status: WordStatus, stabilityOrInterval: number, masterInterval = DEFAULT_MASTER_INTERVAL): number {
   if (status === "mastered") return 100;
-  if (status !== "learning" || !interval) return 0;
-  return Math.min(99, Math.round((Math.log1p(Math.min(interval, masterInterval)) / Math.log1p(masterInterval)) * 100));
+  if (status !== "learning" || !stabilityOrInterval || stabilityOrInterval <= 0) return 0;
+  return Math.min(99, Math.round((Math.log1p(Math.min(stabilityOrInterval, masterInterval)) / Math.log1p(masterInterval)) * 100));
 }

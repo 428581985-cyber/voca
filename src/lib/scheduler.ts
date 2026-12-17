@@ -30,8 +30,8 @@ export const NEW_PROGRESS: ProgressState = { interval: 0, stability: null, diffi
 export const DEFAULT_RETENTION = 0.9;
 export const DEFAULT_MASTER_INTERVAL = 60;
 
-/** 可在 system_config 调的参数：目标保持率、已掌握阈值、个性化权重（官方优化器拟合的 w 数组）；lapsed 表示本轮 4 步学习中曾答错 */
-export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean };
+/** 可在 system_config 调的参数：目标保持率、已掌握阈值、个性化权重（官方优化器拟合的 w 数组）；lapsed 表示本轮曾答错；easy 表示拼写一次过等强输出证据 */
+export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean; easy?: boolean };
 
 export interface RateOutcome {
   progress: ProgressState;
@@ -94,17 +94,18 @@ const requeuedToday = (p: ProgressState, today: string) =>
  */
 function goodStep(p: ProgressState, today: string, o: SchedulerOptions) {
   const f = engine(o);
-  const c = f.next(toCard(p, today), dayOf(today), Rating.Good).card;
+  const rating = o.easy ? Rating.Easy : Rating.Good;
+  const c = f.next(toCard(p, today), dayOf(today), rating).card;
   let stability = c.stability;
   let interval = Math.max(1, c.scheduled_days);
   if (p.status === "new" || !p.reps) {
-    // 新词首轮学完统一 1 天后（明天）复查；保留 FSRS 的 Good 稳定性与较低难度，明天记住后间隔增长更快
+    // 新词首轮学完统一 1 天后（明天）复查；保留 FSRS 的稳定性与难度
     interval = 1;
   } else if (requeuedToday(p, today)) {
     stability = Math.max(c.stability, f.parameters.w[1]);
     interval = Math.max(1, Math.min(interval, f.next_interval(stability, 0)));
   } else if (p.lastReview === today) {
-    // 同日重复检索没有跨日记忆证据，不让 FSRS 的 Good/Hard 阶梯抬高已安排的间隔。
+    // 同日重复检索没有跨日记忆证据，不让 FSRS 的阶梯抬高已安排的间隔。
     interval = Math.max(1, p.interval);
   }
   return { card: c, stability, interval };
@@ -135,7 +136,7 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
         };
       }
       const { card: c, stability, interval: n } = goodStep(p, today, o);
-      const mastered = n >= master;
+      const mastered = stability >= master || n >= master;
       return {
         progress: { interval: n, stability, difficulty: c.difficulty, ...counters(p, c, false), status: mastered ? "mastered" : "learning", dueDate: mastered ? null : addDays(today, n), lastReview: today },
         nextInterval: mastered ? -1 : n, requeueToday: false, becameMastered: mastered,

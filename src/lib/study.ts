@@ -7,7 +7,7 @@ import { generateAvailable, isGenerating } from "./ai/generate-state";
 import { prisma } from "./db";
 import { ApiError } from "./api";
 import { getConfig, getConfigInt } from "./config";
-import { applyRating, doneTodayIds, isDone, NEW_PROGRESS, rateLabels, type ProgressState, type RateResult, type SchedulerOptions } from "./scheduler";
+import { applyRating, doneTodayIds, isDone, NEW_PROGRESS, rateLabels, retrievability, type ProgressState, type RateResult, type SchedulerOptions } from "./scheduler";
 import { deriveStatus, pieProgress, type WordStatus } from "./status";
 import { fromDate, toDate } from "./dates";
 import { getSettings } from "./settings";
@@ -316,7 +316,7 @@ export type RateOutcome = Awaited<ReturnType<typeof rateWord>>;
  * 单词列表的「加进度」靠它先拿到结果本地显示，撤销期过后再用同一个 clientTs 真正提交。
  * scope 是进度作用域（见 scopeOfBook）：读写哪一套进度、守卫看哪一套记录，都只在这个作用域里
  */
-export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, practiceRated = false, offlineBaseReps?: number) {
+export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, _practiceRated = false, offlineBaseReps?: number, easy = false) {
   const opts = await schedulerOptions();
   // 「今天」一律按客户端本地日期存的 study_date 算，不用服务器 UTC 时刻（审计 F035）
   const studyDate = toDate(today)!;
@@ -357,10 +357,8 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
         if (!preview) await tx.studyLog.create({ data: { userId, wordId, result, nextInterval: existing?.interval ?? 0, clientTs: clientTs ?? null, studyDate, source, scope } });
         return { progress: toProgressState(existing), nextInterval: existing?.interval ?? 0, requeueToday: false, duplicate: false, skipped: "stale" as string | null };
       }
-      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed });
+      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed, easy });
       const p = outcome.progress;
-      // 检索题已经逐次更新了个人难度；毕业只更新 FSRS 的稳定性、间隔和次数。
-      if (practiceRated && (result === "know" || result === "fuzzy" || result === "reset") && existing?.difficulty != null) p.difficulty = existing.difficulty;
       if (!preview) {
         const fields = { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: toDate(p.dueDate), lastReview: toDate(p.lastReview) };
         await tx.userWordProgress.upsert({ where: { userId_wordId_scope: { userId, wordId, scope } }, create: { userId, wordId, scope, ...fields }, update: fields });
@@ -393,35 +391,11 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
 /** 批量打分里每个词的结果：字段与 rateWord 的返回值同义（加进度的预览靠它按词刷新各行） */
 export type BatchRateItem = { wordId: string; progress: ProgressState; nextInterval: number; duplicate: boolean; skipped: string | null };
 
-/** 每题立即保存个人难度。同一题可从认识纠正为记错，网络重试不会重复计分。 */
-export async function ratePractice(userId: string, wordId: string, passed: boolean, today: string, clientTs: string, scope: Scope) {
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${userId}:${wordId}:${scope}`}))`;
-    const existing = await tx.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId, wordId, scope } } });
-    const p = toProgressState(existing);
-    const dup = await tx.studyPractice.findUnique({ where: { userId_clientTs: { userId, clientTs } } });
-    if (dup && (dup.wordId !== wordId || dup.scope !== scope)) throw new ApiError(400, "练习标识不匹配", "practice_conflict");
-    if (p.status === "mastered" || p.status === "removed" || (p.lastReview && p.lastReview > today) || (dup && (dup.result === "fuzzy" || passed))) {
-      return { progress: p, nextInterval: p.interval, requeueToday: false };
-    }
-    const before = p.difficulty ?? INITIAL_DIFFICULTY;
-    p.difficulty = dup ? correctPracticeDifficulty(before, dup.difficultyDelta) : practiceDifficulty(before, passed);
-    await tx.userWordProgress.upsert({
-      where: { userId_wordId_scope: { userId, wordId, scope } },
-      create: { userId, wordId, scope, difficulty: p.difficulty },
-      update: { difficulty: p.difficulty },
-    });
-    const data = { result: passed ? "know" as const : "fuzzy" as const, difficultyDelta: (dup?.difficultyDelta ?? 0) + p.difficulty - before };
-    await tx.studyPractice.upsert({
-      where: { userId_clientTs: { userId, clientTs } },
-      create: { userId, wordId, scope, clientTs, studyDate: toDate(today)!, ...data },
-      update: data,
-    });
-    return { progress: p, nextInterval: p.interval, requeueToday: false };
-  }).catch((e: unknown) => {
-    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new ApiError(404, "词条不存在或已被删除", "word_not_found");
-    throw e;
-  });
+/** 兼容旧练习接口：FSRS 单核下不再由单题练习改写 difficulty，只返回当前真实进度。 */
+export async function ratePractice(userId: string, wordId: string, _passed: boolean, _today: string, _clientTs: string, scope: Scope) {
+  const existing = await prisma.userWordProgress.findUnique({ where: { userId_wordId_scope: { userId, wordId, scope } } });
+  const p = toProgressState(existing);
+  return { progress: p, nextInterval: p.interval, requeueToday: false };
 }
 
 /**
@@ -617,7 +591,7 @@ function shuffle<T>(arr: T[]): T[] {
  * 每日新词量设得大、又选了随机顺序时，服务端实测要 230–330 ms。走的是同一套 where 条件与同一套
  * 配额算法，数字与真正进队列的条数一致。
  */
-export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; groupSize?: number; poolSize?: number } = {}) {
+export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; free?: boolean; groupSize?: number; poolSize?: number } = {}) {
   const [settings, bookId] = await Promise.all([getSettings(userId), getCurrentWordbookId(userId)]);
   // 队列、到期复习、今日统计都只看当前词库的进度作用域：开了独立进度的词库不会把全局进度里到期的词混进来
   const scope = await scopeOfBook(userId, bookId);
@@ -640,7 +614,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   // 复习：到期 learning 词，按 due 升序，受每日复习上限；今天刚学过/打过分的词最早明天再复习，不在当天立刻重现
   const skipReviewToday = Array.from(new Set([...doneToday, ...startedToday]));
   const dueWhere = Prisma.validator<Prisma.UserWordProgressWhereInput>()({ userId, scope, status: "learning", dueDate: { lte: toDate(today)! }, wordId: { notIn: skipReviewToday } });
-  const [reviewsRaw, reviewCountRaw, reviewTotalRaw] = await Promise.all([
+  const [dueReviewsRaw, reviewCountRaw, reviewTotalRaw] = await Promise.all([
     opts.statsOnly
       ? Promise.resolve([])
       : prisma.userWordProgress.findMany({
@@ -650,6 +624,21 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
     opts.statsOnly ? prisma.userWordProgress.count({ where: dueWhere }) : Promise.resolve(0),
     opts.statsOnly ? Promise.resolve(0) : prisma.userWordProgress.count({ where: { userId, scope, status: "learning", dueDate: { lte: toDate(today)! } } }),
   ]);
+  // 复习队列按当前 FSRS 保持率 R(t) 从低到高排序（最接近遗忘的词优先抢救）
+  const rOf = (row: (typeof dueReviewsRaw)[number]) => retrievability(toProgressState(row), {}, today) ?? 0;
+  let reviewsRaw = [...dueReviewsRaw].sort((a, b) => rOf(a) - rOf(b));
+  // 自由巩固模式（?mode=review&free=1）：今日到期词清零后，按当前保持率 R(t) 从低到高捞取未到期在学词，随时想背多少就背多少
+  if (!opts.statsOnly && opts.mode === "review" && opts.free && reviewsRaw.length === 0) {
+    const freeCandidates = await prisma.userWordProgress.findMany({
+      where: { userId, scope, status: "learning", wordId: { notIn: skipReviewToday } },
+      orderBy: { dueDate: "asc" },
+      take: Math.max((settings.reviewGroupSize || 20) * 3, 60),
+      include: { word: { include: AI_CARD_SELECT } },
+    });
+    reviewsRaw = freeCandidates
+      .sort((a, b) => rOf(a) - rOf(b))
+      .slice(0, settings.reviewGroupSize || 20);
+  }
   const reviewCount = opts.statsOnly ? Math.min(settings.reviewLimit, reviewCountRaw) : reviewsRaw.length;
   const reviewDeferred = opts.statsOnly ? 0 : Math.max(0, reviewTotalRaw - reviewCount);
 
@@ -973,11 +962,11 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
   const master = await getConfigInt("study.master_interval");
   const { statusExpr, col, coreExpr, aiJoin, bookJoin, cte, where, orderBy, hasStatus, kw } = listQuery(userId, wordbookId, scope, settings.aiProvider, q);
 
-  type PageRow = { id: string; spelling: string; display: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; due_date: Date | null; difficulty: number | null; reps: number | null; lapses: number | null };
+  type PageRow = { id: string; spelling: string; display: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; stability: number | null; due_date: Date | null; difficulty: number | null; reps: number | null; lapses: number | null };
   const [rows, countRows, leechRows] = await Promise.all([
     prisma.$queryRaw<PageRow[]>`
       ${cte}SELECT ww.word_id AS id, w.spelling, w.display, w.translation, ${coreExpr} AS core, ${col("core_pos")} AS core_pos,
-             (${statusExpr}) AS status, p.interval, p.due_date, p.difficulty, p.reps, p.lapses
+             (${statusExpr}) AS status, p.interval, p.stability, p.due_date, p.difficulty, p.reps, p.lapses
       ${bookJoin}${aiJoin}${where}
       ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${cursor}`,
     // 状态计数按整本词库算，不受搜索与筛选影响（审计 F022）
@@ -1004,7 +993,7 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
     const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
     return {
       id: r.id, spelling: r.spelling, display: r.display, pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
-      pie: pieProgress(r.status, r.interval ?? 0, master),
+      pie: pieProgress(r.status, r.stability ?? r.interval ?? 0, master),
       due: r.status === "learning" ? fromDate(r.due_date) : null,
       difficulty: diff,
       lapses,
