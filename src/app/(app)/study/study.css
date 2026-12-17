@@ -103,12 +103,6 @@ body{overscroll-behavior:none}
 }
 .bubei-ipa-btn:hover{color:var(--text)}
 .bubei-ipa-btn:focus-visible{outline:2px solid var(--muted);outline-offset:4px;border-radius:4px}
-.blind-front .front-top{text-align:center}
-.blind-front .bubei-listen-head{justify-content:center;height:80px}
-.blind-front .bubei-listen-bar{width:80px;min-width:80px;height:64px}
-.blind-front .bubei-word-row{justify-content:center}
-.blind-front .bubei-ipa-row{display:flex;justify-content:center;margin-top:14px}
-.blind-hint-area{margin-top:auto;display:flex;justify-content:center;padding:24px 0 4px}
 
 /* 从听音辨义进入答案页的单词显现动画 */
 .word-reveal{animation:word-reveal .34s cubic-bezier(.22,1,.36,1) both}
@@ -256,6 +250,7 @@ body{overscroll-behavior:none}
 }
 :root[data-bg="paper"] .bubei-bulb{background:rgba(31,35,40,.07)}
 .bubei-bulb-wrap:hover .bubei-bulb{background:rgba(255,255,255,.14);color:var(--text)}
+.bubei-bulb-wrap[aria-pressed="true"] .bubei-bulb{background:var(--primary-soft);color:var(--primary)}
 .bubei-bulb svg{width:20px;height:20px}
 
 .front-bottom-bar{

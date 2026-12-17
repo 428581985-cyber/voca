@@ -108,10 +108,13 @@
 .summary-actions{
   display:grid;grid-template-columns:1fr 1fr;gap:16px;
 }
+.summary-actions.single{grid-template-columns:minmax(0,360px);justify-content:center}
+.summary-action-placeholder{grid-column:1/-1;height:48px}
 .summary-btn{
   height:48px;border-radius:999px;
   display:flex;align-items:center;justify-content:center;
   font-size:16px;font-weight:600;text-decoration:none;
+  min-width:0;text-align:center;padding:0 16px;
   transition:opacity .15s,background .15s;
 }
 .summary-btn.primary{

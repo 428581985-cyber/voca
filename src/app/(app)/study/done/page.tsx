@@ -60,7 +60,9 @@ function Done() {
   const [summaryMode, setSummaryMode] = useState<string>(modeParam ?? (reviewParam > 0 && newParam === 0 ? "review" : "learn"));
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
-  const [hasMore, setHasMore] = useState<boolean | null>(null);
+  const moreParam = p.get("more");
+  const [fetchedHasMore, setHasMore] = useState<boolean | null>(null);
+  const hasMore = moreParam === "1" ? true : moreParam === "0" ? false : fetchedHasMore;
   const primaryActionRef = useRef<HTMLAnchorElement>(null);
   const restActionRef = useRef<HTMLAnchorElement>(null);
 
@@ -109,18 +111,19 @@ function Done() {
       }
     } catch { /* ignore */ }
 
-    // 实时检查是否还有下一组可复习/可学习词，没词了就不再显示「继续复习 / 再学一组」
+    // Normal completion brings the final availability with it. Only direct/old links need a lookup.
+    if (moreParam === "0" || moreParam === "1") return () => stopSpeaking();
     let alive = true;
     api<{ stats?: { newCount?: number; reviewCount?: number } }>(
       `/api/study/today?date=${localToday()}&mode=${modeResolved}&statsOnly=1`,
     ).then((r) => {
       if (!alive) return;
-      const remain = modeResolved === "review" ? (r.stats?.reviewCount ?? 0) : (r.stats?.newCount ?? 0);
+      const remain = modeResolved === "review" ? (r.stats?.reviewCount ?? 0) : modeResolved === "all" ? (r.stats?.newCount ?? 0) + (r.stats?.reviewCount ?? 0) : (r.stats?.newCount ?? 0);
       setHasMore(remain > 0);
     }).catch(() => {});
 
     return () => { alive = false; stopSpeaking(); };
-  }, [modeParam, newParam, reviewParam]);
+  }, [modeParam, newParam, reviewParam, moreParam]);
 
   const allExpanded = items.length > 0 && expanded.size === items.length;
   const toggleAll = () => {
@@ -222,14 +225,14 @@ function Done() {
           {summaryMode === "review" ? "本组已复习" : "本组已学"} <b>{totalDone}</b> 词
           {masteredCount > 0 && <> · 标熟 <b>{masteredCount}</b> 词</>}
         </div>
-        <div className="summary-actions">
-          {hasMore === false ? (
+        <div className={"summary-actions" + (hasMore === false ? " single" : "")} aria-busy={hasMore === null}>
+          {hasMore === null ? <span className="summary-action-placeholder" aria-hidden /> : hasMore === false ? (
             <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
               {summaryMode === "review" ? "今日复习已完成 · 休息一下" : "今日已全部学完 · 休息一下"}
             </Link>
           ) : (
             <>
-              <Link ref={primaryActionRef} className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : "/study?mode=learn"} aria-keyshortcuts="Space" title={summaryMode === "review" ? "继续复习（空格）" : "再学一组（空格）"}>
+              <Link ref={primaryActionRef} className="summary-btn primary" href={summaryMode === "review" ? "/study?mode=review" : summaryMode === "all" ? "/study" : "/study?mode=learn"} aria-keyshortcuts="Space" title={summaryMode === "review" ? "继续复习（空格）" : "再学一组（空格）"}>
                 {summaryMode === "review" ? "继续复习" : "再学一组"}
               </Link>
               <Link ref={restActionRef} className="summary-btn ghost" href="/home" aria-keyshortcuts="E" title="休息一下（E）">休息一下</Link>

@@ -772,6 +772,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   return {
     items,
     groupGoal,
+    completedIds: Array.from(doneToday),
     // 完整的当日可复习 ID 用于恢复旧组时剔除过期词、保留尚未完成的练习。
     ...(mode === "review" && !opts.statsOnly ? { reviewIds: reviewsRaw.map((r) => r.wordId) } : {}),
     stats: { newCount, reviewCount, doneToday: doneStudying.size, reviewDeferred, newRemaining, startedToday: startedToday.size },

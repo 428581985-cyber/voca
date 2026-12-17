@@ -349,9 +349,10 @@ export async function offlineResponse(path: string): Promise<unknown | undefined
     const candidates = [...await dbGet<Target[]>(`pins:${account.id}`) || [], ...plan.targets].filter((t) => t.scope === plan.scope && (t.scope !== "" || !t.bookId || t.bookId === plan.bookId || plan.settings.activeBookIds.includes(t.bookId) || t.kind === "review") && !(plan.excluded || []).some((w) => w.wordId === t.wordId && w.scope === t.scope && (w.status === "mastered" || w.status === "removed" || plan.today === today)));
     const byId = new Map(candidates.map((t) => [t.wordId, t]));
     const items: QueueItem[] = [];
+    const completedIds = new Set((plan.excluded || []).filter((w) => w.status === "mastered" || w.status === "removed" || plan.today === today).map((w) => w.wordId));
     for (const t of byId.values()) {
       const p = await progressOf(t);
-      if (p.status === "mastered" || p.status === "removed" || p.lastReview === today) continue;
+      if (p.status === "mastered" || p.status === "removed" || p.lastReview === today) { completedIds.add(t.wordId); continue; }
       const kind = p.status === "new" ? "new" : "review";
       if (kind === "review" && (!p.dueDate || p.dueDate > today)) continue;
       const full = await dbGet<Full>(fullKey(account.id, t.spelling, t.bookId));
@@ -374,7 +375,7 @@ export async function offlineResponse(path: string): Promise<unknown | undefined
       }
     }
     const group = smartGroupGoal(mode === "review" ? reviews.length : mode === "learn" ? news.length : items.length, mode === "review" ? plan.settings.reviewGroupSize : plan.settings.learnGroupSize);
-    return { items: (mode === "review" ? reviews : mode === "learn" ? news : [...reviews, ...news]).slice(0, mode === "review" ? group : group + 20), reviewIds: reviews.map((w) => w.wordId), groupGoal: group, stats: { newCount: news.length, reviewCount: reviews.length, newRemaining: news.length }, settings: plan.settings, hasBook: !!plan.bookId, bookId: plan.bookId };
+    return { items: (mode === "review" ? reviews : mode === "learn" ? news : [...reviews, ...news]).slice(0, mode === "review" ? group : group + 20), reviewIds: reviews.map((w) => w.wordId), completedIds: [...completedIds], groupGoal: group, stats: { newCount: news.length, reviewCount: reviews.length, newRemaining: news.length }, settings: plan.settings, hasBook: !!plan.bookId, bookId: plan.bookId };
   }
   if (u.pathname === "/api/search") {
     const q = (u.searchParams.get("q") || "").toLowerCase().trim();

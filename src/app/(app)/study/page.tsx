@@ -52,6 +52,7 @@ type TodayResp = {
   items: Array<Omit<Item, "stage" | "active" | "dueAt" | "graduated" | "mastered">>;
   groupGoal?: number;
   reviewIds?: string[];
+  completedIds?: string[];
   settings?: { reviewGroupSize: number };
   stats: { newCount: number; reviewCount: number };
   hasBook: boolean;
@@ -61,6 +62,27 @@ type TodayResp = {
 const ACTIVE_WINDOW = 7;
 
 const sessionKeyOf = (mode: string, extra: boolean, userId?: string) => `voca_active_group_${mode}_${extra ? "extra" : "std"}_${userId || "anonymous"}`;
+type Availability = Pick<TodayResp, "stats" | "reviewIds" | "completedIds">;
+
+function isEditingTarget(target: EventTarget | null) {
+  return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"]');
+}
+function useHintShortcut(enabled: boolean, toggle: () => void) {
+  const action = useRef(toggle); action.current = toggle;
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.key !== "Tab") return;
+      if (isEditingTarget(e.target) || document.querySelector(".modal-backdrop.open")) return;
+      e.preventDefault(); action.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [enabled]);
+}
+function HintButton({ shown, onToggle }: { shown: boolean; onToggle: () => void }) {
+  return <button type="button" className="bubei-bulb-wrap" aria-pressed={shown} aria-keyshortcuts="Tab" title={`${shown ? "收起提示" : "提示一下"}（Tab）`} onClick={(e) => { e.stopPropagation(); onToggle(); }}><span className="bubei-bulb"><IconTap /></span><span>{shown ? "收起提示" : "提示一下"}</span></button>;
+}
 
 /** 递增检索间隔（Expanding Retrieval）：越熟隔越远，答错趁热 2~3 步后立刻补考 */
 function nextGap(nextStage: number, step: number, failed: boolean): number {
@@ -149,6 +171,7 @@ function Study() {
   const inFlightDetails = useRef(new Map<string, Promise<Detail>>());
   const progressCache = useRef(new Map<string, ProgressState>());
   const rateChain = useRef<Promise<unknown>>(Promise.resolve());
+  const availabilityRef = useRef<Availability | null>(null);
   const practiceAttempt = useRef<{ key: string; clientTs: string; passed: boolean; delta: number } | null>(null);
   const counts = useRef({ know: 0, all: 0, newN: 0, reviewN: 0, masterN: 0 });
   const summaryRef = useRef<Array<{
@@ -252,6 +275,7 @@ function Study() {
       updatedAt?: number;
       summary?: typeof summaryRef.current;
       counts?: typeof counts.current;
+      availability?: Availability;
     };
     type SyncResp = {
       sessions?: Record<string, StudySnap>;
@@ -304,6 +328,7 @@ function Study() {
       // The cloud response is already scoped to this user; safely adopt their old key once.
       const legacyKey = `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
       const cloudSnap = cloudSync?.sessions?.[sk] ?? cloudSync?.sessions?.[legacyKey] ?? null;
+      if (reviewQueue) availabilityRef.current = reviewQueue;
       const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
       let localClearedAt = 0;
       try { localClearedAt = Number(localStorage.getItem(`${sk}:clearedAt`) ?? 0); } catch { /* ignore */ }
@@ -316,6 +341,8 @@ function Study() {
       const saved = cloudValid && (!localValid || cloudAt >= localAt) ? cloudSnap : localValid ? localSnap : null;
       if (saved) {
         if (!reviewQueue) {
+          availabilityRef.current = saved.availability ?? null;
+          if (!saved.availability) void api<TodayResp>(url).then((r) => { if (!cancelled) availabilityRef.current = r; }).catch(() => {});
           applySnap(saved);
           return;
         }
@@ -338,6 +365,7 @@ function Study() {
       // 开启新一轮：同步结转词（比较本地与云端 carry，取较新的）。
       const r = reviewQueue ?? await takeStudyQueue<TodayResp>(url);
       if (cancelled) return;
+      availabilityRef.current = r;
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;
       if (!r.items.length) { setStatus("empty"); return; }
@@ -396,6 +424,18 @@ function Study() {
     return () => { cancelled = true; };
   }, [extra, mode, toast, replayed, userId, CARRY_KEY]);
 
+  // Refresh near the end, while the learner is still answering. Pending local completions
+  // are subtracted at navigation time, so the summary never waits for a rating request.
+  useEffect(() => {
+    if (status !== "ready" || total <= 0 || done < total - 2) return;
+    if (inGroupSpell && spellIdx < spellQueue.length - 2) return;
+    let cancelled = false;
+    void api<TodayResp>(`/api/study/today?date=${localToday()}&mode=${mode}&statsOnly=1`).then((r) => {
+      if (!cancelled && r.bookId === bookRef.current) availabilityRef.current = r;
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [status, done, total, mode, inGroupSpell, spellIdx, spellQueue.length]);
+
   // 流式后台补词：学习模式下若未见缓冲词降到 ≤ 5 个，静默拉取下一批新词线性追加，避免背到末尾只剩一两个词打转或标熟导致总数缩水
   useEffect(() => {
     if (status !== "ready" || mode === "review" || done >= total || refillingRef.current || exhaustedRef.current) return;
@@ -445,6 +485,7 @@ function Study() {
       updatedAt: Date.now(),
       summary: summaryRef.current,
       counts: counts.current,
+      availability: availabilityRef.current ? { stats: availabilityRef.current.stats, reviewIds: availabilityRef.current.reviewIds, completedIds: availabilityRef.current.completedIds } : undefined,
     };
     try {
       localStorage.setItem(sk, JSON.stringify(snapshot));
@@ -698,7 +739,16 @@ function Study() {
       }));
     } catch { /* ignore */ }
     const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-    navigateStudy(`/study/done?mode=${mode}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`, (url) => router.replace(url));
+    const available = availabilityRef.current;
+    const finished = new Set(finalPool.filter((it) => it.graduated || it.mastered).map((it) => it.wordId));
+    const alreadyCompleted = new Set(available?.completedIds ?? []);
+    const newlyFinished = finalPool.filter((it) => finished.has(it.wordId) && !alreadyCompleted.has(it.wordId));
+    const remainingNew = available ? Math.max(0, available.stats.newCount - newlyFinished.filter((it) => it.kind === "new").length) : finalPool.filter((it) => it.kind === "new" && !finished.has(it.wordId)).length;
+    const remainingReview = available?.reviewIds
+      ? available.reviewIds.filter((id) => !finished.has(id)).length
+      : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
+    const hasMore = mode === "review" ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
+    navigateStudy(`/study/done?mode=${mode}&more=${hasMore ? "1" : "0"}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`, (url) => router.replace(url));
   }, [router, extra, mode, userId, CARRY_KEY]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
@@ -815,7 +865,7 @@ function Study() {
       return;
     }
 
-    // 常规模式切下一词前，保存一步撤回快照（支持顶栏 ↩ / Alt+空格 / 手机右滑秒退回上一词详情页）
+    // 常规模式切下一词前，保存一步撤回快照（支持顶栏 ↩ / Ctrl+Z / 手机右滑秒退回上一词详情页）
     const willSubmitServer =
       action === "master" ||
       ((cur.kind === "new" || !!cur.lapsed) && action === "pass" && cur.stage + 1 >= 4) ||
@@ -943,7 +993,7 @@ function Study() {
     }
   }, [cur, busy, inGroupSpell, spellPassed, spellIdx, pool, done, total, step, goSummary, estimateNextDays, submitServerRate, recordSummary, finishOrAdvance, recordPractice]);
 
-  /** 撤回上一次「下一词」操作：0ms 回到上一词详情页（可顺手点「记错了」），Alt+空格 / 顶栏 ↩ / 手机右滑触发 */
+  /** 撤回上一次「下一词」操作：Ctrl/⌘+Z / 顶栏 ↩ / 手机右滑触发。 */
   const triggerUndo = useCallback(() => {
     const snap = undoSnapRef.current;
     if (!snap || inGroupSpell || busy) return;
@@ -1027,15 +1077,16 @@ function Study() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
-      if (e.altKey && (e.code === "Space" || e.key === " ")) {
+      if (e.defaultPrevented || e.isComposing || isEditingTarget(e.target) || document.querySelector(".modal-backdrop.open")) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.repeat && (e.code === "KeyZ" || e.key.toLowerCase() === "z")) {
+        if (!canUndo) return;
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
         triggerUndo();
         return;
       }
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
       const k = e.key.toLowerCase();
       if (k === "r" && cur) { e.preventDefault(); speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice)); return; }
       if (e.key === "Delete" && cur && !busy) { e.preventDefault(); triggerMaster(); return; }
@@ -1052,7 +1103,7 @@ function Study() {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, settings.accent, settings.voice, markWrong]);
+  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, canUndo, settings.accent, settings.voice, markWrong]);
 
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
@@ -1096,7 +1147,8 @@ function Study() {
             <button
               type="button"
               className={"bubei-top-icon bubei-top-undo" + (undoPop ? " pop" : "")}
-              title="撤回上一词（Alt + 空格 / 长按「不认识」）"
+              title="撤回上一词（Ctrl + Z / 长按「不认识」）"
+              aria-keyshortcuts="Control+Z Meta+Z"
               aria-label="撤回上一词"
               onClick={triggerUndo}
             >
@@ -1630,6 +1682,7 @@ function RecallCard({
   const activeDots = item.stage;
   const [maskTip, setMaskTip] = useState(false);
   const [showHintZh, setShowHintZh] = useState(false);
+  useHintShortcut(showExample && !!examples[0]?.zh, () => setShowHintZh((v) => !v));
   const [playingEx, setPlayingEx] = useState(false);
   const [peek, setPeek] = useState<string | null>(null);
   const [peekRect, setPeekRect] = useState<DOMRect | null>(null);
@@ -1733,16 +1786,7 @@ function RecallCard({
       )}
 
       <div className="front-hint">
-        {showExample && !showHintZh && firstEx?.zh && (
-          <button
-            type="button"
-            className="bubei-bulb-wrap"
-            onClick={(e) => { e.stopPropagation(); setShowHintZh(true); }}
-          >
-            <div className="bubei-bulb"><IconTap /></div>
-            <span>提示一下</span>
-          </button>
-        )}
+        {showExample && firstEx?.zh && <HintButton shown={showHintZh} onToggle={() => setShowHintZh((v) => !v)} />}
       </div>
 
       <div className="rate-bar" onClick={(e) => e.stopPropagation()}>
@@ -1787,6 +1831,7 @@ function BlindListenCard({
 }) {
   const vk = voiceKeyOf(accent, voice);
   const [revealed, setRevealed] = useState(false);
+  useHintShortcut(true, () => setRevealed((v) => !v));
   const [playing, setPlaying] = useState(false);
 
   const replay = useCallback(() => {
@@ -1836,11 +1881,12 @@ function BlindListenCard({
               onClick={replay}
               aria-label="播放发音"
             >
-              <span className="bubei-listen-ico"><IconSpeaker /></span>
+              <span className="listen-ghost" aria-hidden>{item.display ?? item.spelling}</span>
+              <span className="listen-ico"><IconSpeaker /></span>
             </button>
           </div>
         )}
-        <div className="bubei-ipa-row">
+        <div className="phonetic-row">
           <button type="button" className="bubei-ipa-btn" onClick={replay} aria-label="播放发音">
             <span className="spk-ico"><IconSpeaker /></span>
             {ipa && <span className="ipa">{ipa}</span>}
@@ -1849,11 +1895,7 @@ function BlindListenCard({
         <p className="bubei-choice-sub">听发音回想词义（按 R 重播）</p>
       </div>
 
-      <div className="blind-hint-area">
-        <button type="button" className={"spell-bulb-btn" + (revealed ? " on" : "")} aria-pressed={revealed} onClick={() => setRevealed((v) => !v)}>
-          {revealed ? "收起提示" : "提示"}
-        </button>
-      </div>
+      <div className="front-hint"><HintButton shown={revealed} onToggle={() => setRevealed((v) => !v)} /></div>
       <div className="rate-bar">
         <div className="inner">
           <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true)} onHold={onMaster} />
@@ -2029,7 +2071,7 @@ function SpellCard({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector(".modal-backdrop.open")) return;
-      if (e.code === "Tab" || e.key === "Tab") {
+      if ((e.code === "Tab" || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !solved && hintZh) {
         e.preventDefault();
         e.stopPropagation();
         if (!e.repeat) setShowHint((v) => !v);
@@ -2107,7 +2149,7 @@ function SpellCard({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("keyup", onKeyUp, true);
     };
-  }, [isTouch, submit]);
+  }, [isTouch, submit, solved, hintZh]);
 
   const sanitizeAscii = (s: string) => s.replace(/[^a-zA-Z0-9\s'-]/g, "");
 
