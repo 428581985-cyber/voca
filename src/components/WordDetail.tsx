@@ -34,7 +34,7 @@ const TABS = ["释义", "关联词", "记忆", "词频"];
 /** 可折叠的块：前五个在释义 Tab（参与「全部展开 / 收起」），同类词在关联词 Tab 末尾、单独折叠 */
 type FoldKey = "meanings" | "collocations" | "phrases" | "patterns" | "family" | "categories";
 
-const AI = () => <span className="ai">AI</span>;
+const AI = () => null;
 /** 折叠块的一行摘要：前几条 + 条数 */
 const summarize = (items: string[], n: number, max = 3) => items.slice(0, max).join(" · ") + (n > max ? ` · …（${n} 条）` : `（${n} 条）`);
 const meaningsSummary = (v: WordView) => v.meanings.map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 3).map((s) => s.zh.split(/[，,（(；;]/)[0]).join("；")}`).join(" · ");

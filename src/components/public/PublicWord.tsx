@@ -9,7 +9,7 @@ import PubTokens from "./PubTokens";
 import SpeakButton from "./SpeakButton";
 
 const LEVEL: Record<number, string> = { 1: "基础", 2: "自然", 3: "场景" };
-const AI = () => <span className="ai">AI</span>;
+const AI = () => null;
 
 /** 一个内容块：h2 标题 + 内容；标题样式在 dict.css 里对齐登录版的 h4 */
 function Section({ id, title, ai = false, children }: { id: string; title: string; ai?: boolean; children: ReactNode }) {
