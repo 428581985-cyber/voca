@@ -19,10 +19,10 @@ export const metadata: Metadata = {
   // 分享到微信 / Telegram / X 时的预览卡片；图片是 public/og.png（1200×630），登录后的页面沿用同一张
   openGraph: { type: "website", siteName: "Voca", title: "Voca", description: DESCRIPTION, locale: "zh_CN", images: [{ url: "/og.png", width: 1200, height: 630, alt: "Voca" }] },
   twitter: { card: "summary_large_image", title: "Voca", description: DESCRIPTION, images: ["/og.png"] },
-  manifest: "/manifest.webmanifest",
+  manifest: "/manifest.webmanifest?v=2",
   appleWebApp: { capable: true, title: "Voca", statusBarStyle: "black-translucent" },
   // 图标：src/app/icon.svg 与 favicon.ico 由 Next 自动加上；这里补 iOS 主屏图标
-  icons: { apple: "/apple-touch-icon.png" },
+  icons: { icon: "/icons/icon.svg?v=2", apple: "/apple-touch-icon.png?v=2" },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#0e0e14" };
 
