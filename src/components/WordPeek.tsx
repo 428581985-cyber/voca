@@ -99,6 +99,7 @@ export default function WordPeek({
   useEffect(() => {
     if (!query) { setData(null); setDataQuery(null); return; }
     if (autoSpeak) speakWord(query, vk);
+    overlay?.prefetchWordDetail(query, book);
     const cacheKey = query.trim().toLowerCase();
     const cached = peekCache.get(cacheKey);
     if (cached) {

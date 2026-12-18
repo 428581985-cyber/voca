@@ -171,12 +171,14 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   }
 
   async function removeMyWord(w: MyWord) {
+    const prev = myWords;
+    setMyWords((list) => list ? list.filter((x) => x.wordId !== w.wordId) : list);
     try {
       await api("/api/my-words", { method: "DELETE", json: { wordId: w.wordId } });
-      setMyWords((prev) => prev ? prev.filter((x) => x.wordId !== w.wordId) : prev);
       toast(`已移出「${w.display ?? w.spelling}」`);
       loadBooks();
     } catch (err) {
+      setMyWords(prev);
       toast((err as Error).message);
     }
   }

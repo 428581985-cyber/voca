@@ -96,13 +96,6 @@ body{overscroll-behavior:none}
 .bubei-listen-bar.playing{color:#4db89c}
 .bubei-listen-bar svg{width:28px;height:28px}
 .bubei-listen-ico{display:flex;align-items:center;justify-content:center}
-.bubei-ipa-btn{
-  appearance:none;display:inline-flex;align-items:center;gap:8px;
-  border:0;background:transparent;padding:2px 0;color:var(--muted);
-  font:inherit;cursor:pointer;
-}
-.bubei-ipa-btn:hover{color:var(--text)}
-.bubei-ipa-btn:focus-visible{outline:2px solid var(--muted);outline-offset:4px;border-radius:4px}
 
 /* 从听音辨义进入答案页的单词显现动画 */
 .word-reveal{animation:word-reveal .34s cubic-bezier(.22,1,.36,1) both}

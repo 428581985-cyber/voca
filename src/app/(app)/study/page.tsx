@@ -556,10 +556,11 @@ function Study() {
     });
   }, [pool, curId, step, fetchDetail, settings.accent, settings.voice]);
 
-  // 正面出现时只有「听音辨义」自动发音；看词选义和回忆页不点击不自动读
+  // 正面出现时「听音辨义」和「盲听复习」自动发音；看词选义和普通回忆页不点击不自动读
   useEffect(() => {
     if (screen !== "front" || !cur || meLoading || inGroupSpell) return;
-    if (taskOf(cur) === "listen") {
+    const t = taskOf(cur);
+    if (t === "listen" || t === "blind") {
       speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1192,17 +1193,6 @@ function Study() {
             onAdvance={advanceSpellInPlace}
             onInspectDetail={(firstTryPass) => showAnswer(firstTryPass ? "pass" : "fail")}
           />
-        ) : task === "blind" ? (
-          <BlindListenCard
-            key={`${cur.wordId}-${cur.stage}-${step}`}
-            item={cur}
-            accent={settings.accent}
-            voice={settings.voice}
-            onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
-            onMaster={triggerMaster}
-            canUndo={canUndo}
-            onUndo={triggerUndo}
-          />
         ) : task === "choice" || task === "listen" ? (
           <ChoiceCard
             key={`${cur.wordId}-${cur.stage}-${step}`}
@@ -1217,6 +1207,7 @@ function Study() {
             key={`${cur.wordId}-${cur.stage}-${step}`}
             item={cur}
             showExample={task === "context"}
+            listenOnly={task === "blind"}
             accent={settings.accent}
             voice={settings.voice}
             onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
@@ -1257,7 +1248,7 @@ function Study() {
                 }
                 exFromTop={exFromTop}
                 autoPlayingEx={autoPlayingEx}
-                fromListen={task === "listen"}
+                fromListen={task === "listen" || task === "blind"}
                 onNoteChange={(note) => { const d = { ...detail, note }; setDetail(d); cache.current.set(d.spelling, d); }}
                 onReload={async () => { cache.current.delete(detail.spelling); const d = await fetchDetail(detail.spelling); if (alive.current && curRef.current?.spelling === d.spelling) setDetail(d); }}
               />
@@ -1437,6 +1428,7 @@ function ChoiceCard({
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
               {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
+              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
             </div>
           </>
         ) : (
@@ -1453,6 +1445,7 @@ function ChoiceCard({
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
               {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
+              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
             </div>
           </>
         )}
@@ -1656,6 +1649,7 @@ function LongPressActionBtn({
 function RecallCard({
   item,
   showExample,
+  listenOnly = false,
   accent,
   voice,
   onDone,
@@ -1668,6 +1662,7 @@ function RecallCard({
 }: {
   item: Item;
   showExample: boolean;
+  listenOnly?: boolean;
   accent: "us" | "uk";
   voice: "female" | "male";
   onDone: (passed: boolean) => void;
@@ -1683,7 +1678,14 @@ function RecallCard({
   const activeDots = item.stage;
   const [maskTip, setMaskTip] = useState(false);
   const [showHintZh, setShowHintZh] = useState(false);
-  useHintShortcut(showExample && !!examples[0]?.zh, () => setShowHintZh((v) => !v));
+  const [revealed, setRevealed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const hasHint = listenOnly || (showExample && !!examples[0]?.zh);
+  const toggleHint = useCallback(() => {
+    if (listenOnly) setRevealed((v) => !v);
+    else setShowHintZh((v) => !v);
+  }, [listenOnly]);
+  useHintShortcut(hasHint, toggleHint);
   const [playingEx, setPlayingEx] = useState(false);
   const [peek, setPeek] = useState<string | null>(null);
   const [peekRect, setPeekRect] = useState<DOMRect | null>(null);
@@ -1692,6 +1694,13 @@ function RecallCard({
   const onPick = useCallback((base: string, rect?: DOMRect) => { setPeek(base); setPeekRect(rect ?? null); }, []);
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  const replay = async (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setPlaying(true);
+    await speakWord(item.spelling, vk);
+    setPlaying(false);
+  };
 
   const mountedAtRef = useRef(Date.now());
   useEffect(() => {
@@ -1731,22 +1740,39 @@ function RecallCard({
     setPlayingEx(false);
   };
 
+  const dotsEl = showDots && (
+    <div className="bubei-dots" aria-hidden>
+      <i className={activeDots >= 4 ? "on" : ""} />
+      <i className={activeDots >= 3 ? "on" : ""} />
+      <i className={activeDots >= 2 ? "on" : ""} />
+      <i className={activeDots >= 1 ? "on" : ""} />
+    </div>
+  );
+
   return (
     <PickCtx.Provider value={onPick}>
     <div className="front" onClick={triggerMaskTip}>
       <div className="front-top">
-        <div className="bubei-word-row">
-          <div className="spelling-lg">{item.display ?? item.spelling}</div>
-          {showDots && (
-            <div className="bubei-dots" aria-hidden>
-              <i className={activeDots >= 4 ? "on" : ""} />
-              <i className={activeDots >= 3 ? "on" : ""} />
-              <i className={activeDots >= 2 ? "on" : ""} />
-              <i className={activeDots >= 1 ? "on" : ""} />
-            </div>
-          )}
-        </div>
-        <div className="phonetic-row" onClick={(e) => { e.stopPropagation(); speakWord(item.spelling, vk); }}>
+        {listenOnly && !revealed ? (
+          <div className="bubei-listen-head">
+            <button
+              type="button"
+              className={"bubei-listen-bar" + (playing ? " playing" : "")}
+              onClick={replay}
+              aria-label="播放发音"
+            >
+              <span className="listen-ghost" aria-hidden>{item.display ?? item.spelling}</span>
+              <span className="listen-ico"><IconSpeaker /></span>
+            </button>
+            {dotsEl}
+          </div>
+        ) : (
+          <div className="bubei-word-row">
+            <div className="spelling-lg">{item.display ?? item.spelling}</div>
+            {dotsEl}
+          </div>
+        )}
+        <div className="phonetic-row" onClick={replay}>
           <span className="spk-ico"><IconSpeaker /></span>
           {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
           <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
@@ -1787,7 +1813,7 @@ function RecallCard({
       )}
 
       <div className="front-hint">
-        {showExample && firstEx?.zh && <HintButton shown={showHintZh} onToggle={() => setShowHintZh((v) => !v)} />}
+        {hasHint && <HintButton shown={listenOnly ? revealed : showHintZh} onToggle={toggleHint} />}
       </div>
 
       <div className="rate-bar" onClick={(e) => e.stopPropagation()}>
@@ -1809,101 +1835,6 @@ function RecallCard({
       <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
     </div>
     </PickCtx.Provider>
-  );
-}
-
-/** 个人困难值足够低时开放盲听；提示放在底部操作区上方。 */
-function BlindListenCard({
-  item,
-  accent,
-  voice,
-  onDone,
-  onMaster,
-  canUndo,
-  onUndo,
-}: {
-  item: Item;
-  accent: "us" | "uk";
-  voice: "female" | "male";
-  onDone: (passed: boolean) => void;
-  onMaster: () => void;
-  canUndo: boolean;
-  onUndo: () => void;
-}) {
-  const vk = voiceKeyOf(accent, voice);
-  const [revealed, setRevealed] = useState(false);
-  useHintShortcut(true, () => setRevealed((v) => !v));
-  const [playing, setPlaying] = useState(false);
-
-  const replay = useCallback(() => {
-    setPlaying(true);
-    speakWord(item.spelling, vk);
-    setTimeout(() => setPlaying(false), 700);
-  }, [item.spelling, vk]);
-
-  useEffect(() => {
-    replay();
-  }, [replay]);
-
-  const mountedAtRef = useRef(Date.now());
-  useEffect(() => {
-    mountedAtRef.current = Date.now();
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (Date.now() - mountedAtRef.current < 220) return;
-      const t = e.target as HTMLElement;
-      if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
-      const k = e.key.toLowerCase();
-      if (k === "q") { e.preventDefault(); onDone(true); }
-      else if (k === "e" || e.key === "2") { e.preventDefault(); onDone(false); }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onDone]);
-
-  const ipa = item.phonetic ? (accent === "uk" ? item.phonetic.uk : item.phonetic.us) : "";
-
-  return (
-    <div className="front blind-front">
-      <div className="front-top">
-        {revealed ? (
-          <div className="bubei-word-row">
-            <div className="spelling-lg">{item.display ?? item.spelling}</div>
-          </div>
-        ) : (
-          <div className="bubei-listen-head">
-            <button
-              type="button"
-              className={"bubei-listen-bar" + (playing ? " playing" : "")}
-              onClick={replay}
-              aria-label="播放发音"
-            >
-              <span className="listen-ghost" aria-hidden>{item.display ?? item.spelling}</span>
-              <span className="listen-ico"><IconSpeaker /></span>
-            </button>
-          </div>
-        )}
-        <div className="phonetic-row">
-          <button type="button" className="bubei-ipa-btn" onClick={replay} aria-label="播放发音">
-            <span className="spk-ico"><IconSpeaker /></span>
-            {ipa && <span className="ipa">{ipa}</span>}
-          </button>
-        </div>
-        <p className="bubei-choice-sub">听发音回想词义（按 R 重播）</p>
-      </div>
-
-      <div className="front-hint"><HintButton shown={revealed} onToggle={() => setRevealed((v) => !v)} /></div>
-      <div className="rate-bar">
-        <div className="inner">
-          <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true)} onHold={onMaster} />
-          <LongPressActionBtn className="rate-btn rate-fuzzy" label="不认识" holdLabel="松手撤回上一词" holdTone="undo" holdEnabled={canUndo} onTap={() => onDone(false)} onHold={onUndo} />
-        </div>
-      </div>
-    </div>
   );
 }
 

@@ -47,7 +47,14 @@ export function useWordOverlay() {
  * - 同步 window.history.pushState，支持手机侧滑返回与 Esc 键逐层退出。
  */
 export function WordOverlayProvider({ children }: { children: React.ReactNode }) {
-  const { settings } = useMe();
+  const { me, settings } = useMe();
+  const prevUserIdRef = useRef<string | undefined>(me?.id);
+  useEffect(() => {
+    if (prevUserIdRef.current && me?.id && prevUserIdRef.current !== me.id) {
+      detailCache.clear();
+    }
+    prevUserIdRef.current = me?.id;
+  }, [me?.id]);
   const [stack, setStack] = useState<StackEntry[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [err, setErr] = useState("");

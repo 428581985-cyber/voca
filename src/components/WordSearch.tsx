@@ -108,6 +108,14 @@ function SearchPanel({ mode, ai, inputRef, onClose }: { mode: Mode; ai: AiPrefer
   const items: Item[] = !q ? history : res ? res.result.hits : [];
   const err = q && error?.key === key && !fresh ? error.message : null;
 
+  // 高亮或悬停到某个词条时静默预热浮层详情，回车/点击后 0ms 秒开
+  const activeSpelling = items[active]?.spelling;
+  useEffect(() => {
+    if (mode === "app" && overlay && activeSpelling) {
+      overlay.prefetchWordDetail(activeSpelling);
+    }
+  }, [mode, overlay, activeSpelling]);
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return; // 输入法还在选字，回车 / 方向键是给输入法的
     if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => Math.min(items.length - 1, i + 1)); }
