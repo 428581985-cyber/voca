@@ -139,7 +139,7 @@ p{margin:0 0 10px}
 
 /* ---------- 底部 Tab（极简纯图标导航） ---------- */
 .tabbar{display:none;position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(14,14,20,.78);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
-.tabbar.always-show{display:flex;background:rgba(20,22,30,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.08);border-radius:999px;max-width:300px;margin:0 auto;bottom:16px;padding:0 10px;box-shadow:0 8px 28px rgba(0,0,0,.4)}
+.tabbar.always-show{display:flex;background:rgba(20,22,30,.82);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.08);border-radius:999px;width:368px;max-width:calc(100vw - 32px);margin:0 auto;bottom:16px;padding:0 10px;box-shadow:0 8px 28px rgba(0,0,0,.4)}
 .tabbar.always-show a{height:50px}
 .tabbar.always-show a span{display:none}
 .tabbar.always-show a svg{width:22px;height:22px;opacity:.55;transition:opacity .16s,transform .16s}

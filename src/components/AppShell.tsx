@@ -6,7 +6,7 @@ import Logo from "./Logo";
 import TermsNotice from "./TermsNotice";
 import RunPill from "./RunPill";
 import WordSearch from "./WordSearch";
-import { IconBooks, IconSettings, IconStudy } from "./Icons";
+import { IconBooks, IconSettings, IconStats, IconStudy } from "./Icons";
 import { useUser } from "./UserContext";
 import { prefetchMyWords } from "@/lib/client/prefetch";
 import { APP_VERSION, checkVersion } from "@/lib/version";
@@ -14,6 +14,7 @@ import { APP_VERSION, checkVersion } from "@/lib/version";
 const NAV = [
   { key: "study", label: "学习", href: "/home", Icon: IconStudy },
   { key: "books", label: "词库", href: "/wordbooks", Icon: IconBooks },
+  { key: "stats", label: "历程", href: "/stats", Icon: IconStats },
   { key: "settings", label: "设置", href: "/settings", Icon: IconSettings },
 ] as const;
 
