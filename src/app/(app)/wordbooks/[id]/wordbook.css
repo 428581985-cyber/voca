@@ -49,8 +49,6 @@
   .toolbar .seg{flex:none;margin-left:auto}
   .toolbar .seg button{flex:none}
 }
-/* 列表上方的一行操作提示 */
-.list-hint{font-size:11px;line-height:1.5;color:var(--faint);margin:0 0 6px}
 .pager{display:flex;justify-content:center;align-items:center;gap:8px;padding:14px;color:var(--muted);font-size:13px}
 .add-inline{display:flex;gap:8px;margin-top:10px}
 /* 紧凑单词行 + 进度饼图 */
@@ -73,9 +71,6 @@
 /* 遮罩模式下两块的分界：.tail 左缘一道短竖线（不撑满行高，免得看起来像表格分栏），悬停时随箭头一起变主色 */
 .srow.masked .tail::before{content:"";position:absolute;left:0;top:50%;width:1px;height:14px;transform:translateY(-50%);background:var(--border-strong);transition:background .15s}
 .srow.masked .tail:hover::before{background:var(--primary)}
-/* 悬停提示「点击查看详情」：只在有鼠标的设备上占位与显示（触屏上 :hover 会在轻点后粘住，而且没有悬停这回事） */
-.s-content .tail .tip{display:none;font-size:11px;color:var(--primary);white-space:nowrap;opacity:0;transition:opacity .15s}
-@media (hover:hover){.s-content .tail .tip{display:inline}.s-content .tail:hover .tip{opacity:1}}
 .s-content .due{font-size:11px;color:var(--faint);white-space:nowrap}
 /* 箭头：图标只有 18px，点击区撑到 44×44 */
 .s-content .chev{flex:none;align-self:stretch;width:44px;padding:0;border:0;background:none;
@@ -96,14 +91,10 @@
 @media (max-width:767px){.s-content .due{display:none}}
 .pie{width:12px;height:12px;border-radius:50%;border:1.5px solid var(--c);box-sizing:border-box;flex:none;display:inline-block;background:conic-gradient(var(--c) calc(var(--p) * 1%), transparent 0)}
 .pie.st-mastered{--c:#4db89c}.pie.st-learning{--c:rgba(236,238,242,.55)}.pie.st-new{--c:rgba(255,255,255,.22)}.pie.st-none{--c:rgba(255,255,255,.12)}
-/* 七种操作的颜色：拖拽按钮条、跟手卡片、多选操作栏三处同一套，与对应的状态色一致。
-   「删除」（只有自建词库）比「移出」重，用暗红与「重新记」的红区分开 */
+/* 拖拽按钮、跟手卡片与批量操作共用配色。 */
 .s-opt.cancel,.s-chip.cancel,.sel-bar .act-cancel{--c:#94a3b8}
-.s-opt.bookmark,.s-chip.bookmark{--c:var(--primary)}
 .s-opt.reset,.s-chip.reset,.sel-bar .act-reset{--c:var(--st-red)}
-.s-opt.know,.s-chip.know,.sel-bar .act-know{--c:var(--st-yellow)}
 .s-opt.master,.s-chip.master,.sel-bar .act-master{--c:var(--st-green)}
-.s-opt.remove,.s-chip.remove,.sel-bar .act-remove{--c:#475569}
 .s-opt.delete,.s-chip.delete,.sel-bar .act-delete{--c:#991b1b}
 /* 拖动时露出的操作按钮条（顺序固定，等宽铺满整行；把词拖到哪个上面松手就执行哪个）。
    不拖时用 visibility 藏而不是 display:none：拖拽判定按每个按钮的真实位置量，得一直有布局（第一下移动时还没来得及重画） */
@@ -117,7 +108,7 @@
 /* 跟手的小卡片：拖动时整行内容收成它，落在哪个按钮上就执行哪个。
    挂在 body 上（固定定位），所以能拖出这一行、拖到页面任何地方；行外没有按钮，松手就是取消 */
 .s-chip{position:fixed;top:0;left:0;z-index:90;display:flex;align-items:center;gap:7px;max-width:min(50vw,280px);
-  padding:5px 12px;border-radius:999px;background:var(--card);border:1px solid var(--border-strong);
+  padding:5px 12px;border-radius:999px;background:var(--card-solid);border:1px solid var(--border-strong);
   box-shadow:0 6px 18px rgba(16,24,40,.28);font-size:14px;font-weight:600;white-space:nowrap;
   pointer-events:none;transition:none;will-change:transform}
 .s-chip .t{overflow:hidden;text-overflow:ellipsis}
@@ -135,18 +126,13 @@
 .s-check.on::after{content:"";width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:translateY(-1px) rotate(45deg)}
 .srow.checked .s-content,.srow.checked .s-content:hover{background:var(--primary-soft)}
 .srow.selecting .s-content{cursor:default}
-.sel-bar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-top:1px solid var(--border);padding:8px 12px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(16,24,40,.08);animation:pop .2s ease-out}
+.sel-bar{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card-solid);border-top:1px solid var(--border-strong);padding:8px 12px calc(10px + env(safe-area-inset-bottom));box-shadow:0 -6px 20px rgba(16,24,40,.08);animation:pop .2s ease-out}
 .sel-bar .inner{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:8px}
 /* 两行借用了列表行的 .row（上下内边距与分隔线保留），左右 16px 内边距去掉：操作栏自己已经留了边，再缩进一层，窄屏上按钮就放不下 */
 .sel-bar .row{display:flex;gap:8px;align-items:center;padding-left:0;padding-right:0}
 .sel-bar .sel-count{font-weight:700;font-size:14px;white-space:nowrap}
 .sel-bar .row .grow{text-align:right}
-/* 多选「加入词库」：不改学习状态，和下面一排彩色的状态操作分开放在第一行右边；手机上提示文字隐藏，靠 margin 推到最右 */
-.sel-bar .sel-collect{flex:none;margin-left:auto}
-.sel-bar .sel-collect svg{width:16px;height:16px}
-/* 操作按钮与拖拽按钮条同一套：顺序、文字、下面一行小字说明、颜色与亮度都一样（只少「书签」），等宽铺满一排。
-   .btn 默认左右各 18px 内边距、不换行，自建词库六个按钮在 390px 宽的手机上就挤出屏幕：允许收窄到比内容还窄（min-width:0）、
-   内边距收小；窄屏再收紧间距、字小一号，320px 宽时说明那行与拖拽按钮条一样藏起来 */
+/* 批量操作按钮等宽排列，窄屏收紧间距。 */
 .sel-bar .acts .btn{flex:1 1 0;min-width:0;min-height:48px;padding:0 4px;flex-direction:column;gap:1px;background:var(--c);color:#fff;font-size:15px;font-weight:700;filter:brightness(.82);transition:filter .12s,transform .05s,opacity .15s}
 .sel-bar .acts .btn small{font-size:11px;font-weight:500;opacity:.85;white-space:nowrap;overflow:hidden;max-width:100%}
 .sel-bar .acts .btn:not(:disabled):hover{filter:brightness(1)}
@@ -158,24 +144,10 @@
 .pager{flex-wrap:wrap}
 .pager .more{width:100%;text-align:center;font-size:12px;color:var(--faint);min-height:20px}
 
-/* ---------- 词库书签（需求 3.3.5） ---------- */
-/* 词库名旁边的「跳到书签」图标：点击区 40×40，图标 18px */
-.head-card .bm-go{flex:none;width:40px;height:40px;margin:-9px -8px -9px 0;padding:0;border:0;background:none;border-radius:50%;
-  display:grid;place-items:center;color:var(--primary);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .15s,transform .05s}
-.head-card .bm-go svg{width:18px;height:18px}
-.head-card .bm-go:hover{background:var(--primary-soft)}
-.head-card .bm-go:active{transform:scale(.9)}
-/* 书签所在的行：左侧一道主色竖条，安静但一眼能认出来 */
-.srow.bookmarked .s-content{box-shadow:inset 3px 0 0 var(--primary)}
-/* 跳过去之后闪一下，告诉用户落在哪儿了 */
-.srow.bm-flash .s-content{animation:bm-flash 1.6s ease-out}
-@keyframes bm-flash{0%,55%{background:var(--primary-soft)}100%{background:var(--card)}}
-@media (prefers-reduced-motion:reduce){.srow.bm-flash .s-content{animation:none;background:var(--primary-soft)}}
-.pager .btn-ghost{margin-left:10px}
 
 /* ---------- 回到顶部 ---------- */
 .to-top{position:fixed;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));z-index:25;
-  width:44px;height:44px;border-radius:50%;border:1px solid var(--border);background:var(--card);color:var(--muted);
+  width:44px;height:44px;border-radius:50%;border:1px solid var(--border-strong);background:var(--card-solid);color:var(--muted);
   display:grid;place-items:center;cursor:pointer;box-shadow:var(--shadow);-webkit-tap-highlight-color:transparent;
   animation:pop .18s ease-out;transition:color .15s,border-color .15s,transform .05s}
 .to-top svg{width:20px;height:20px}

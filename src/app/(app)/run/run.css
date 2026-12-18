@@ -55,7 +55,7 @@
 .run-fab[data-state="paused"],.run-fab.open{background:var(--card);border-color:var(--border-strong);color:var(--text);box-shadow:var(--shadow-lg)}
 .run-fab[data-state="paused"]:hover,.run-fab.open:hover{background:var(--bg)}
 .run-menu-backdrop{position:fixed;inset:0;z-index:44;background:rgba(10,12,18,.35);touch-action:none;animation:fade .15s}
-.run-menu{position:fixed;left:16px;right:16px;margin:0 auto;width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 190px);overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:8px;background:var(--card);border:1px solid var(--border);border-radius:22px;box-shadow:var(--shadow-lg);animation:popup .16s ease-out;box-sizing:border-box}
+.run-menu{position:fixed;left:16px;right:16px;margin:0 auto;width:min(340px,calc(100vw - 32px));max-height:calc(100dvh - 190px);overflow-y:auto;display:flex;flex-direction:column;gap:2px;padding:8px;background:var(--card-solid);border:1px solid var(--border);border-radius:22px;box-shadow:var(--shadow-lg);animation:popup .16s ease-out;box-sizing:border-box}
 .run-menu.bottom{bottom:calc(98px + env(safe-area-inset-bottom))}
 .run-menu.top{top:146px}
 .run-menu-sep{border:0;border-top:1px solid var(--border);margin:4px 10px;width:auto}

@@ -17,7 +17,17 @@ export default function SwipeTabs({ tabs, index, onChange, children }: { tabs: s
   const suppress = useRef(false);
   const [dx, setDx] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [animated, setAnimated] = useState(false);
   const [height, setHeight] = useState<number | undefined>(undefined);
+
+  // 首次挂载（含路由切入恢复上次 Tab）不做高度/位移过渡，避免切页动画割裂；首帧后再开启子 Tab 切换动画
+  useEffect(() => {
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => setAnimated(true));
+    });
+    return () => { cancelAnimationFrame(raf1); cancelAnimationFrame(raf2); };
+  }, []);
 
   const panelH = (i: number) => panelRefs.current[i]?.getBoundingClientRect().height ?? 0;
 
@@ -79,10 +89,10 @@ export default function SwipeTabs({ tabs, index, onChange, children }: { tabs: s
           <button key={t} type="button" role="tab" id={`tab-${i}`} aria-selected={i === index} aria-controls={`tabpanel-${i}`} tabIndex={i === index ? 0 : -1} className={"tab" + (i === index ? " active" : "")} onClick={() => onChange(i)}>{t}</button>
         ))}
       </div>
-      <div ref={viewRef} className={"tabs-view" + (dragging ? " dragging" : "")} style={{ height }}
+      <div ref={viewRef} className={"tabs-view" + (dragging || !animated ? " dragging" : "")} style={{ height }}
         onPointerDown={down} onPointerMove={move} onPointerUp={end} onPointerCancel={cancel}
         onClickCapture={(e) => { if (suppress.current) { e.stopPropagation(); e.preventDefault(); } }}>
-        <div className={"tabs-track" + (dragging ? " dragging" : "")} style={{ transform: `translateX(calc(${-index * 100}% + ${dx}px))` }}>
+        <div className={"tabs-track" + (dragging || !animated ? " dragging" : "")} style={{ transform: `translateX(calc(${-index * 100}% + ${dx}px))` }}>
           {panels.map((p, i) => (
             <div key={i} ref={(el) => { panelRefs.current[i] = el; }} className="tabs-panel" role="tabpanel" id={`tabpanel-${i}`} aria-labelledby={`tab-${i}`} aria-hidden={i !== index} inert={i !== index}>{p}</div>
           ))}

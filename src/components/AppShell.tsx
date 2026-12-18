@@ -24,12 +24,7 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
   const user = useUser();
   const path = usePathname();
   const pathname = path === "/offline" && typeof location !== "undefined" ? new URL(location.href).searchParams.get("route") || "/home" : path;
-  const [navLoading, setNavLoading] = useState(false);
   const [newVer, setNewVer] = useState<string | null>(null);
-
-  useEffect(() => {
-    setNavLoading(false);
-  }, [pathname]);
 
   // 切回标签页时自动比对云端 /api/version，避免对着旧缓存页面测试反馈
   useEffect(() => {
@@ -48,19 +43,6 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
     return () => document.removeEventListener("visibilitychange", probe);
   }, []);
 
-  useEffect(() => {
-    const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
-      const href = a.getAttribute("href") ?? "";
-      if (!href.startsWith("/") || href === pathname) return;
-      setNavLoading(true);
-    };
-    document.addEventListener("click", onClick, true);
-    return () => document.removeEventListener("click", onClick, true);
-  }, [pathname]);
-
   const links = NAV.map(({ key, label, href, Icon }) => (
     <Link
       key={key}
@@ -76,7 +58,6 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
   ));
   return (
     <>
-      {navLoading && <div className="top-nav-progress" aria-hidden />}
       {!hideHeader && (
         <header className="app-header">
           <div className="inner">

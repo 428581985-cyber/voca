@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, ClientApiError } from "@/lib/client/api";
 import { emitWordChanged } from "@/lib/client/word-events";
-import { preloadAudio, speakSentence, speakWord, voiceKeyOf } from "@/lib/client/speech";
+import { preloadAudio, prefetchWord, speakSentence, speakWord, voiceKeyOf } from "@/lib/client/speech";
 import { STATUS_LABEL, type WordStatus } from "@/lib/status";
 import type { WordDetail as Detail } from "@/lib/study";
 import type { UserSettings } from "@/lib/settings";
@@ -11,7 +11,7 @@ import type { WordView } from "@/lib/word-view";
 import { AI_PROVIDER_LABEL } from "@/lib/ai/providers";
 import WordTokens, { PickCtx } from "./WordTokens";
 import DifficultyBadge from "./DifficultyBadge";
-import WordPeek from "./WordPeek";
+import WordPeek, { prefetchPeek } from "./WordPeek";
 import SwipeTabs from "./SwipeTabs";
 import WordFreqPanel from "./WordFreqPanel";
 import { wordKind } from "@/lib/words";
@@ -216,7 +216,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
       <div className="cat-name">{c.name}</div>
       <div className="cat-words">{c.words.map((w) => (
         <span className="cat-w" key={w.spelling}>
-          <span className="w" role="button" tabIndex={0} data-w={w.spelling} onClick={(e) => { e.stopPropagation(); onPick(w.spelling); }} onKeyDown={(e) => { if (e.key === "Enter") onPick(w.spelling); }}>{w.display ?? w.spelling}</span>
+          <span className="w" role="button" tabIndex={0} data-w={w.spelling} onMouseEnter={() => { prefetchPeek(w.spelling); prefetchWord(w.spelling); }} onClick={(e) => { e.stopPropagation(); onPick(w.spelling, e.currentTarget.getBoundingClientRect()); }} onKeyDown={(e) => { if (e.key === "Enter") onPick(w.spelling, e.currentTarget.getBoundingClientRect()); }}>{w.display ?? w.spelling}</span>
           {w.def && <small>{w.def}</small>}
         </span>
       ))}</div>
