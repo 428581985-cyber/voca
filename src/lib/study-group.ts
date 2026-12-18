@@ -23,6 +23,7 @@ export function reconcileReviewGroup<T extends GroupItem>(
   fresh: T[],
   reviewIds: readonly string[],
   groupSize: number,
+  mergeTail = true,
 ) {
   const eligible = new Set(reviewIds);
   const freshById = new Map(fresh.map((it) => [it.wordId, it]));
@@ -39,9 +40,9 @@ export function reconcileReviewGroup<T extends GroupItem>(
       lapsed: it.lapsed, practiceRated: it.practiceRated,
     } : it;
   });
-  // 已完成的部分不重背；正常续背不因反复刷新而不断多加一整组。
+  // 已完成的部分不重背；正常续背不因反复刷新而不断多加一整组。自由巩固模式禁用尾数合并，始终稳定为 groupSize。
   const slots = Math.min(eligible.size, Math.max(0, groupSize - saved.done, pending.length));
-  const goal = eligible.size - slots <= groupTailTolerance(groupSize) ? eligible.size : slots;
+  const goal = mergeTail && eligible.size - slots <= groupTailTolerance(groupSize) ? eligible.size : slots;
   const additions = fresh.filter((it) => {
     if (!eligible.has(it.wordId) || seen.has(it.wordId)) return false;
     seen.add(it.wordId);

@@ -349,7 +349,13 @@ function Study() {
         }
         if (reviewQueue.hasBook) {
           const fresh: Item[] = reviewQueue.items.map((it) => ({ ...it, stage: 0, active: false, dueAt: 0, graduated: false, mastered: false }));
-          const resumed = reconcileReviewGroup(saved, fresh, reviewQueue.reviewIds ?? fresh.map((it) => it.wordId), reviewQueue.settings?.reviewGroupSize ?? 20);
+          const resumed = reconcileReviewGroup(
+            saved,
+            fresh,
+            reviewQueue.reviewIds ?? fresh.map((it) => it.wordId),
+            reviewQueue.settings?.reviewGroupSize ?? 20,
+            !free,
+          );
           const next = resumed.curId
             ? { nextPool: resumed.pool, nextId: resumed.curId }
             : pickNextWord(resumed.pool, saved.step, null);

@@ -71,4 +71,12 @@ describe("按剩余词数分组", () => {
     const r = reconcileReviewGroup({ pool: words(1, 20), done: 0, curId: "w1" }, [], [], 20);
     expect(r).toEqual({ pool: [], total: 0, curId: null });
   });
+  it("自由巩固模式禁用尾数合并，已背 5 个续背时始终保持 20 个一组", () => {
+    const completed = words(1, 5).map((it) => ({ ...it, graduated: true }));
+    const pending = words(6, 20);
+    const fresh = words(6, 25);
+    const r = reconcileReviewGroup({ pool: [...completed, ...pending], done: 5, curId: "w6" }, fresh, ids(fresh), 20, false);
+    expect(r.total).toBe(20);
+    expect(r.pool.filter((it) => !it.graduated)).toHaveLength(15);
+  });
 });

@@ -726,7 +726,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   let effectivePoolSize = opts.groupSize ?? 0;
   if (!opts.statsOnly) {
     if (mode === "review") {
-      groupGoal = smartGroupGoal(reviewCount, reviewGroup);
+      groupGoal = opts.free ? Math.min(reviewCount, reviewGroup) : smartGroupGoal(reviewCount, reviewGroup);
       effectivePoolSize = groupGoal;
     } else if (mode === "learn") {
       groupGoal = smartGroupGoal(newRemaining, learnGroup);
