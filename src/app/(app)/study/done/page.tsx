@@ -236,7 +236,7 @@ function Done() {
             summaryMode === "review" ? (
               <>
                 <Link ref={primaryActionRef} className="summary-btn primary" href="/home" aria-keyshortcuts="Space E" title="休息一下（空格 / E）">
-                  今日复习已完成 · 休息一下
+                  休息一下
                 </Link>
                 <Link ref={restActionRef} className="summary-btn ghost" href="/study?mode=review&free=1" title="按遗忘风险继续自由巩固一组">
                   自由巩固一组

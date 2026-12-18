@@ -7,13 +7,13 @@ import { getConfig } from "@/lib/config";
 import { UserProvider } from "@/components/UserContext";
 import OfflineManager from "@/components/OfflineManager";
 import RouteTracker from "@/components/RouteTracker";
+import { WordOverlayProvider } from "@/components/WordOverlay";
 
 /**
  * 登录后的主框架：服务端校验会话，未登录跳登录页。
- * `detail` 是单词详情浮层的平行插槽（`@detail`）：站内点词时拦截路由把详情渲染在这里，
- * children 保持原来那一页不动，返回就是关掉浮层（需求 3.2.5）。
+ * 站内查词由 WordOverlayProvider 纯客户端栈式浮层接管，底层页面永不卸载、0ms 逐层/一键返回。
  */
-export default async function AppLayout({ children, detail }: { children: React.ReactNode; detail: React.ReactNode }) {
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await getCurrentUser();
   if (!user) {
     // 会话过期但 Cookie 还在时是走到这里的，带上原路径，登录后能回到深链接（审计 NU09）
@@ -28,10 +28,11 @@ export default async function AppLayout({ children, detail }: { children: React.
   const currentWordbookId = settings.activeBookIds?.[0] ?? await getCurrentWordbookId(user.id);
   return (
     <UserProvider user={{ id: user.id, email: user.email, settings, currentWordbookId, termsOutdated: user.termsVersion !== version }}>
-      <RouteTracker />
-      <OfflineManager />
-      {children}
-      {detail}
+      <WordOverlayProvider>
+        <RouteTracker />
+        <OfflineManager />
+        {children}
+      </WordOverlayProvider>
     </UserProvider>
   );
 }

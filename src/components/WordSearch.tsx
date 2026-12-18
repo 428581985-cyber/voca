@@ -8,6 +8,7 @@ import { dictUrl } from "@/lib/dict-url";
 import { parseSearchQuery, SEARCH_MAX_LEN, type SearchHistoryItem, type SearchResult } from "@/lib/search";
 import type { AiPreference } from "@/lib/ai/providers";
 import { IconSearch, IconX } from "./Icons";
+import { useWordOverlay } from "./WordOverlay";
 
 /** 停顿多久才发请求：连着打字只发最后一次 */
 const DEBOUNCE_MS = 150;
@@ -41,6 +42,7 @@ export default function WordSearch({ mode, ai = "auto" }: { mode: Mode; ai?: AiP
 
 function SearchPanel({ mode, ai, inputRef, onClose }: { mode: Mode; ai: AiPreference; inputRef: React.RefObject<HTMLInputElement | null>; onClose: () => void }) {
   const router = useRouter();
+  const overlay = useWordOverlay();
   const [text, setText] = useState("");
   const [history, setHistory] = useState<SearchHistoryItem[]>(readSearchHistory);
   const [res, setRes] = useState<{ key: string; result: SearchResult } | null>(null);
@@ -59,8 +61,12 @@ function SearchPanel({ mode, ai, inputRef, onClose }: { mode: Mode; ai: AiPrefer
   const go = (h: Item) => {
     setHistory(addSearchHistory({ spelling: h.spelling, display: h.display, def: h.def }));
     onClose();
-    if (mode === "app") router.push(`/word/${encodeURIComponent(h.spelling)}`, { scroll: false });
-    else router.push(dictUrl(h.spelling));
+    if (mode === "app") {
+      if (overlay) overlay.openWord(h.spelling);
+      else router.push(`/word/${encodeURIComponent(h.spelling)}`, { scroll: false });
+    } else {
+      router.push(dictUrl(h.spelling));
+    }
   };
   const goRef = useRef(go);
   goRef.current = go;

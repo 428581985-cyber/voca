@@ -80,7 +80,7 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
                   onPointerDown={() => prefetchStudyQueue("review", false)}
                 >
                   <span className="bubei-card-label">{data.stats.reviewCount > 0 ? "Review" : "继续复习"}</span>
-                  <span className="bubei-card-num" style={data.stats.reviewCount > 0 ? undefined : { fontSize: 15, fontWeight: 500, opacity: 0.62 }}>
+                  <span className="bubei-card-num">
                     {data.stats.reviewCount > 0 ? data.stats.reviewCount : "自由巩固"}
                   </span>
                 </Link>

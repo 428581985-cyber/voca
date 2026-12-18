@@ -10,6 +10,7 @@ import { api } from "@/lib/client/api";
 import { getCachedMyWords, setCachedMyWords } from "@/lib/client/prefetch";
 import { useMe } from "@/lib/client/useMe";
 import { prefetchWord, speakWord, voiceKeyOf } from "@/lib/client/speech";
+import { useWordOverlay } from "@/components/WordOverlay";
 import "./wordbooks.css";
 
 type Book = {
@@ -55,6 +56,7 @@ const tabKey = (userId: string) => `aiword.wordbooks.tab.${userId}`;
 /** 极简暗夜词库页：「正在学习」「我的生词（统一生词列表）」「内置词库」 */
 export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: number }) {
   const router = useRouter();
+  const overlay = useWordOverlay();
   const { toast } = useToast();
   const { me, settings } = useMe();
   const cachedMy = getCachedMyWords<{ words: MyWord[]; bookId: string | null; isCurrent: boolean }>();
@@ -338,14 +340,14 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
                         className="myword-row"
                         key={w.wordId}
                         onMouseEnter={() => {
-                          router.prefetch(`/word/${encodeURIComponent(w.spelling)}`);
+                          overlay?.prefetchWordDetail(w.spelling);
                           prefetchWord(w.spelling, settings.accent);
                         }}
                         onClick={() => {
-                          try {
-                            sessionStorage.setItem("voca_word_from", window.location.pathname + window.location.search);
-                            sessionStorage.setItem("voca_wordbooks_scroll", String(window.scrollY));
-                          } catch { /* ignore */ }
+                          if (overlay) {
+                            overlay.openWord(w.spelling);
+                            return;
+                          }
                           router.push(`/word/${encodeURIComponent(w.spelling)}`);
                         }}
                       >

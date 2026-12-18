@@ -6,6 +6,7 @@ import { navigateStudy } from "@/lib/client/offline";
 import { speakWord, voiceKeyOf } from "@/lib/client/speech";
 import type { WordStatus } from "@/lib/status";
 import { IconSpeaker } from "./Icons";
+import { useWordOverlay } from "./WordOverlay";
 
 type Peek = {
   spelling: string;
@@ -91,6 +92,7 @@ export default function WordPeek({
   const [dataQuery, setDataQuery] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const overlay = useWordOverlay();
 
   useEffect(() => { setQuery(word); }, [word]);
 
@@ -217,7 +219,16 @@ export default function WordPeek({
       <button
         type="button"
         className="peek-more-link"
-        onClick={(e) => { e.stopPropagation(); navigateStudy(`/word/${encodeURIComponent((ready ? data.spelling : query) ?? word)}${book ? `?book=${book}` : ""}`, (url) => router.push(url, { scroll: false })); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          const target = (ready ? data.spelling : query) ?? word;
+          if (overlay && target) {
+            onClose();
+            overlay.openWord(target, book ?? null);
+            return;
+          }
+          navigateStudy(`/word/${encodeURIComponent(target)}${book ? `?book=${book}` : ""}`, (url) => router.push(url, { scroll: false }));
+        }}
       >
         查看详细释义 <span>›</span>
       </button>

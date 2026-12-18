@@ -8,6 +8,7 @@ import { coverText } from "@/lib/client/format";
 import Pie from "@/components/Pie";
 import { IconArrowUp, IconBookmark, IconBookmarkSolid, IconChevron, IconSearch, IconSpeaker } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
+import { useWordOverlay } from "@/components/WordOverlay";
 import Dropdown from "@/components/Dropdown";
 import Modal from "@/components/Modal";
 import CollectModal from "@/components/CollectModal";
@@ -118,6 +119,7 @@ const pendingRequests = (p: Pending, bookId: string): Array<{ url: string; metho
 export default function WordbookClient({ initialBook, initialBookmark, initialError = "" }: { initialBook: Book | null; initialBookmark: Bookmark | null; initialError?: string }) {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
+  const overlay = useWordOverlay();
   const { toast, hideToast } = useToast();
   const { settings, update } = useMe();
   const [book, setBook] = useState<Book | null>(initialBook);
@@ -572,7 +574,7 @@ export default function WordbookClient({ initialBook, initialBookmark, initialEr
           {loadErr && !data ? <div className="empty">{loadErr}</div> : !data ? <div className="empty">加载中…</div> : rows.length === 0 ? <div className="empty"><div className="icon">🔍</div>没有匹配的单词</div> : rows.map((r) => (
             <DragRow key={r.id} row={r} opts={custom ? CUSTOM_OPTS : OPTS} mode={mode} vk={vk} selectMode={selectMode} checked={selected.has(r.id)}
               bookmarked={bm?.wordId === r.id} flash={flash === r.id}
-              onOpen={() => router.push(`/word/${encodeURIComponent(r.spelling)}?book=${id}`, { scroll: false })} onAct={(a) => doAct([r.id], a)} onProgress={() => addProgress(r)}
+              onOpen={() => overlay ? overlay.openWord(r.spelling, id) : router.push(`/word/${encodeURIComponent(r.spelling)}?book=${id}`, { scroll: false })} onAct={(a) => doAct([r.id], a)} onProgress={() => addProgress(r)}
               onBookmark={() => bookmarkRow(r)} onLongPress={() => enterSelect(r.id)} onToggle={() => toggle(r.id)} />
           ))}
         </div>
