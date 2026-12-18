@@ -1462,7 +1462,10 @@ function ChoiceCard({
               type="button"
               className={cls}
               disabled={solvedRight}
-              onClick={(e) => choose(i, e.currentTarget)}
+              onClick={(e) => {
+                if (Date.now() - mountedAtRef.current < 350) return;
+                choose(i, e.currentTarget);
+              }}
             >
               {revealed ? (
                 <div className="choice-revealed">
@@ -1486,7 +1489,10 @@ function ChoiceCard({
             type="button"
             className={"rate-btn " + (hasFailed ? "rate-know" : "rate-fuzzy")}
             disabled={solvedRight}
-            onClick={() => onDone(false)}
+            onClick={() => {
+              if (Date.now() - mountedAtRef.current < 350) return;
+              onDone(false);
+            }}
           >{hasFailed ? "继续" : "看答案"}</button>
         </div>
       </div>
@@ -1596,6 +1602,8 @@ function LongPressActionBtn({
       }}
       onPointerUp={(e) => {
         if (!activeRef.current) return;
+        // 阻断移动端 pointerup 之后在同一坐标补发的合成 click，防止穿透点中下一词底部的「看答案」按钮
+        if (e.pointerType !== "mouse") e.preventDefault();
         const inside = isInside(e.clientX, e.clientY);
         const wasArmed = armedRef.current;
         const wasCancelled = cancelledRef.current;
@@ -1609,6 +1617,10 @@ function LongPressActionBtn({
         } else {
           onTap();
         }
+      }}
+      onTouchEnd={(e) => {
+        // iOS/Android 浏览器仅在 touchend 调用 preventDefault 才能 100% 取消后续 Ghost Click
+        if (!disabled) e.preventDefault();
       }}
       onPointerCancel={() => {
         cancelledRef.current = true;
