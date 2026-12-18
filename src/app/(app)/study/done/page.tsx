@@ -24,6 +24,7 @@ type SavedSummary = {
   totalDone: number;
   mode?: "all" | "learn" | "review";
   masteredCount?: number;
+  hasMore?: boolean;
 };
 
 function EyeOpenIcon() {
@@ -89,6 +90,7 @@ function Done() {
   useEffect(() => {
     stopSpeaking();
     let modeResolved = modeParam ?? (reviewParam > 0 && newParam === 0 ? "review" : "learn");
+    let savedHasMore: boolean | null = null;
     try {
       const raw = sessionStorage.getItem("voca_last_summary");
       if (raw) {
@@ -104,6 +106,10 @@ function Done() {
         }
         if (typeof parsed.totalDone === "number" && parsed.totalDone >= 0) setTotalDone(parsed.totalDone);
         if (typeof parsed.masteredCount === "number") setMasteredCount(parsed.masteredCount);
+        if (typeof parsed.hasMore === "boolean") {
+          savedHasMore = parsed.hasMore;
+          setHasMore(parsed.hasMore);
+        }
         if (parsed.mode) {
           setSummaryMode(parsed.mode);
           modeResolved = parsed.mode;
@@ -112,7 +118,7 @@ function Done() {
     } catch { /* ignore */ }
 
     // Normal completion brings the final availability with it. Only direct/old links need a lookup.
-    if (moreParam === "0" || moreParam === "1") return () => stopSpeaking();
+    if (moreParam === "0" || moreParam === "1" || savedHasMore !== null) return () => stopSpeaking();
     let alive = true;
     api<{ stats?: { newCount?: number; reviewCount?: number } }>(
       `/api/study/today?date=${localToday()}&mode=${modeResolved}&statsOnly=1`,

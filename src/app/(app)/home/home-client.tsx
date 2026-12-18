@@ -73,14 +73,16 @@ export default function HomeClient({ initial, initialBook }: { initial: Today; i
                   <span className="bubei-card-num">{data.stats.newCount}</span>
                 </Link>
                 <Link
-                  href="/study?mode=review"
+                  href={data.stats.reviewCount > 0 ? "/study?mode=review" : "/study?mode=review&free=1"}
                   prefetch={true}
                   className="bubei-action-card"
                   onMouseEnter={() => prefetchStudyQueue("review", false)}
                   onPointerDown={() => prefetchStudyQueue("review", false)}
                 >
-                  <span className="bubei-card-label">Review</span>
-                  <span className="bubei-card-num">{data.stats.reviewCount}</span>
+                  <span className="bubei-card-label">{data.stats.reviewCount > 0 ? "Review" : "继续复习"}</span>
+                  <span className="bubei-card-num" style={data.stats.reviewCount > 0 ? undefined : { fontSize: 15, fontWeight: 500, opacity: 0.62 }}>
+                    {data.stats.reviewCount > 0 ? data.stats.reviewCount : "自由巩固"}
+                  </span>
                 </Link>
               </div>
               {data.stats.reviewCount >= 200 && (

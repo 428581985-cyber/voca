@@ -707,24 +707,30 @@ function Study() {
         keepalive: true,
       }).catch(() => {});
       const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
+      const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
+      const available = availabilityRef.current;
+      const finished = new Set(finalPool.filter((it) => it.graduated || it.mastered).map((it) => it.wordId));
+      const alreadyCompleted = new Set(available?.completedIds ?? []);
+      const newlyFinished = finalPool.filter((it) => finished.has(it.wordId) && !alreadyCompleted.has(it.wordId));
+      const remainingNew = available ? Math.max(0, available.stats.newCount - newlyFinished.filter((it) => it.kind === "new").length) : finalPool.filter((it) => it.kind === "new" && !finished.has(it.wordId)).length;
+      const remainingReview = available?.reviewIds
+        ? available.reviewIds.filter((id) => !finished.has(id)).length
+        : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
+      const hasMore = mode === "review" ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
       sessionStorage.setItem("voca_last_summary", JSON.stringify({
         items: sortedItems,
         totalDone: finalDone,
         mode,
         masteredCount: counts.current.masterN,
+        hasMore,
+        newN: counts.current.newN,
+        reviewN: counts.current.reviewN,
+        rate: rateStr,
+        extra,
       }));
     } catch { /* ignore */ }
-    const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-    const available = availabilityRef.current;
-    const finished = new Set(finalPool.filter((it) => it.graduated || it.mastered).map((it) => it.wordId));
-    const alreadyCompleted = new Set(available?.completedIds ?? []);
-    const newlyFinished = finalPool.filter((it) => finished.has(it.wordId) && !alreadyCompleted.has(it.wordId));
-    const remainingNew = available ? Math.max(0, available.stats.newCount - newlyFinished.filter((it) => it.kind === "new").length) : finalPool.filter((it) => it.kind === "new" && !finished.has(it.wordId)).length;
-    const remainingReview = available?.reviewIds
-      ? available.reviewIds.filter((id) => !finished.has(id)).length
-      : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
-    const hasMore = mode === "review" ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
-    navigateStudy(`/study/done?mode=${mode}&more=${hasMore ? "1" : "0"}&new=${counts.current.newN}&review=${counts.current.reviewN}&master=${counts.current.masterN}&rate=${encodeURIComponent(rateStr)}${extra ? "&extra=1" : ""}`, (url) => router.replace(url));
+    // 纯路径跳转 100% 命中 router.prefetch("/study/done") 缓存，消除动态 query 导致的跨网 RSC 延迟
+    navigateStudy("/study/done", (url) => router.replace(url));
   }, [router, extra, mode, userId, CARRY_KEY]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
