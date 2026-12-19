@@ -19,7 +19,7 @@ import { useUser } from "@/components/UserContext";
 import { navigateStudy } from "@/lib/client/offline";
 import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
-import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
+import { NEW_PROGRESS, applyRating, type ProgressState, type RateResult } from "@/lib/scheduler";
 import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY, reviewTask } from "@/lib/study-practice";
 import { reconcileReviewGroup } from "@/lib/study-group";
 import "./study.css";
@@ -161,6 +161,7 @@ function Study() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
+  const [difficultyPreview, setDifficultyPreview] = useState<{ key: string; value: number | null } | null>(null);
   const [replayed, setReplayed] = useState(false);
   const [frontDetail, setFrontDetail] = useState<Detail | null>(null);
   const [exFromTop, setExFromTop] = useState<number | null>(null);
@@ -684,6 +685,25 @@ function Study() {
       if (alive.current && answerRequestRef.current === requestId && !preview) setDetailErr((e as Error).message || "加载失败");
     }
   }, [screen, cur, fetchDetail, settings, recordPractice]);
+
+  // Show the current answer's FSRS result without feeding it back into the next calculation.
+  // The existing confirmation path remains the only writer of the official rating.
+  const ratingBase = cur ? progressCache.current.get(cur.wordId) ?? cur.progress ?? detail?.progress ?? NEW_PROGRESS : NEW_PROGRESS;
+  const ratingWordId = cur?.wordId;
+  const ratingLapsed = !!cur?.lapsed || answerOutcome === "fail";
+  const ratingEasy = !!cur && !inGroupSpell && taskOf(cur) === "spell" && answerOutcome === "pass";
+  const ratingKey = cur ? `${cur.wordId}:${answerOutcome}:${ratingLapsed}:${ratingEasy}:${ratingBase.reps}:${ratingBase.difficulty}` : "";
+  const answerDifficulty = screen === "answer" && cur && answerOutcome !== "master"
+    ? difficultyPreview?.key === ratingKey ? difficultyPreview.value : applyRating(ratingBase, "know", localToday(), { lapsed: ratingLapsed, easy: ratingEasy }).progress.difficulty
+    : detail?.progress.difficulty;
+  const shownDetail = detail && answerDifficulty != null ? { ...detail, progress: { ...detail.progress, difficulty: answerDifficulty } } : detail;
+  useEffect(() => {
+    if (screen !== "answer" || !ratingWordId || answerOutcome === "master" || !navigator.onLine) return;
+    let active = true;
+    void api<RateResponse>("/api/study/rate", { method: "POST", json: { wordId: ratingWordId, result: "know", preview: true, date: localToday(), wordbookId: bookRef.current ?? undefined, lapsed: ratingLapsed, easy: ratingEasy } })
+      .then((r) => { if (active) setDifficultyPreview({ key: ratingKey, value: r.progress.difficulty }); }).catch(() => {});
+    return () => { active = false; };
+  }, [screen, ratingWordId, answerOutcome, ratingKey, ratingLapsed, ratingEasy]);
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
     completedRef.current = true;
@@ -1231,7 +1251,7 @@ function Study() {
               <p className="muted" style={{ padding: "32px 0" }}>加载中…</p>
             ) : (
               <WordDetail
-                detail={detail}
+                detail={shownDetail ?? detail}
                 settings={settings}
                 studyMode
                 dots={answerDots}
