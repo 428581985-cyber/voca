@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
+import { extractCollinsExamples } from "./youdao-examples";
 import {
   AiEtymologySchema,
   AiExamplesSchema,
@@ -184,7 +185,13 @@ export async function fetchYoudaoRich(spelling: string): Promise<RichWordPayload
   for (const s of j.individual?.pastExamSents ?? []) {
     pushEx(s?.en, s?.zh, 2);
   }
-  const exRank = (en: string) => (en.length >= 28 && en.length <= 92 ? Math.abs(en.length - 58) : 120 + Math.abs(en.length - 58));
+  for (const c of extractCollinsExamples(j)) {
+    pushEx(c.en, c.zh, 2);
+  }
+  const exRank = (en: string) => {
+    const fragmentPenalty = /^(\.{2,}|…)/.test(en) ? 200 : 0;
+    return fragmentPenalty + (en.length >= 28 && en.length <= 92 ? Math.abs(en.length - 58) : 120 + Math.abs(en.length - 58));
+  };
   exCandidates.sort((a, b) => exRank(a.en) - exRank(b.en));
   const exList = exCandidates.slice(0, 3);
   const examples = exList.length ? (AiExamplesSchema.safeParse(exList).data ?? null) : null;

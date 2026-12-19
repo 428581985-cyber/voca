@@ -4,6 +4,8 @@ import AppShell from "@/components/AppShell";
 import { api, localToday } from "@/lib/client/api";
 import { useWordOverlay } from "@/components/WordOverlay";
 import type { DailyPoint, DayDetailPayload, StudyStatsPayload } from "@/lib/stats";
+import { useMe } from "@/lib/client/useMe";
+import { getSwr, setSwr } from "@/lib/client/swr-store";
 import "./stats.css";
 
 const WEEKDAYS = ["一", "", "三", "", "五", "", "日"];
@@ -49,7 +51,24 @@ function heatLevel(total: number, maxVal: number): 0 | 1 | 2 | 3 | 4 {
   return 4;
 }
 
-export default function StatsClient({ initial }: { initial: StudyStatsPayload }) {
+export default function StatsClient({ initial }: { initial?: StudyStatsPayload }) {
+  const { me } = useMe();
+  const [data, setData] = useState<StudyStatsPayload | null>(() => getSwr<StudyStatsPayload>("stats:180", me?.id) ?? initial ?? null);
+  useEffect(() => {
+    let active = true;
+    void api<StudyStatsPayload>(`/api/stats?days=180&date=${localToday()}`).then((next) => {
+      if (!active) return;
+      setSwr("stats:180", next, me?.id);
+      setData(next);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [me?.id]);
+  if (!data) return <AppShell nav="stats" hideHeader><main className="page medium stats-page" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="stats-card skel-block" style={{ height: 160, marginTop: 20 }} />)}</main></AppShell>;
+  return <StatsContent initial={data} />;
+}
+
+function StatsContent({ initial }: { initial: StudyStatsPayload }) {
+  const { me } = useMe();
   const overlay = useWordOverlay();
   const [data, setData] = useState<StudyStatsPayload>(initial);
   const [rangeDays, setRangeDays] = useState<180 | 365>(180);
@@ -67,15 +86,7 @@ export default function StatsClient({ initial }: { initial: StudyStatsPayload })
   const heatScrollRef = useRef<HTMLDivElement | null>(null);
 
   // 客户端切回时若本地日期与 SSR 日期不同，静默校正一次
-  useEffect(() => {
-    const clientToday = localToday();
-    if (clientToday !== initial.today) {
-      api<StudyStatsPayload>(`/api/stats?days=${rangeDays}&date=${clientToday}`)
-        .then(setData)
-        .catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => { setData(initial); }, [initial]);
 
   // 热力图默认滚到最右侧（最近一周）
   useEffect(() => {
@@ -89,11 +100,12 @@ export default function StatsClient({ initial }: { initial: StudyStatsPayload })
     setLoadingRange(true);
     try {
       const r = await api<StudyStatsPayload>(`/api/stats?days=${next}&date=${localToday()}`);
+      setSwr(`stats:${next}`, r, me?.id);
       setData(r);
     } catch { /* ignore */ } finally {
       setLoadingRange(false);
     }
-  }, [rangeDays]);
+  }, [rangeDays, me?.id]);
 
   const openDayDetail = useCallback(async (date: string) => {
     if (selectedDate === date) {

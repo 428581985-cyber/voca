@@ -821,3 +821,30 @@ textarea.input.note-input{min-height:220px;font-size:16px;line-height:1.6}
 .terms-notice{display:flex;align-items:center;gap:12px;flex-wrap:wrap;max-width:1120px;margin:0 auto;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--border);font-size:13px;color:var(--muted)}
 .terms-notice a{color:var(--primary)}
 @media (max-width:767px){.terms-notice{padding:10px 12px}}
+
+/* ---------- 冷启动骨架屏（首次无缓存时的瞬时占位）：低饱和暗色微光，不刺眼 ---------- */
+.skel-block,.skel-line{
+  position:relative;display:block;overflow:hidden;
+  border-radius:12px;
+  background-color:rgba(255,255,255,.055);
+  background-image:linear-gradient(100deg,rgba(255,255,255,0) 20%,rgba(255,255,255,.06) 50%,rgba(255,255,255,0) 80%);
+  background-size:220% 100%;background-repeat:no-repeat;
+  animation:skel-shimmer 1.6s ease-in-out infinite;
+}
+.skel-line{height:12px;border-radius:999px;margin:8px 0}
+.skel-line.w-40{width:40%}
+.skel-line.w-60{width:60%}
+.skel-line.w-80{width:80%}
+.skel-block{min-height:64px}
+:root[data-bg="paper"] .skel-block,
+:root[data-bg="paper"] .skel-line{
+  background-color:rgba(31,35,40,.06);
+  background-image:linear-gradient(100deg,rgba(31,35,40,0) 20%,rgba(31,35,40,.06) 50%,rgba(31,35,40,0) 80%);
+}
+@keyframes skel-shimmer{
+  0%{background-position:120% 0}
+  100%{background-position:-20% 0}
+}
+@media (prefers-reduced-motion:reduce){
+  .skel-block,.skel-line{animation:none;background-image:none}
+}

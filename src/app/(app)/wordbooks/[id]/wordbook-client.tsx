@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import Pie from "@/components/Pie";
 import { IconArrowUp, IconChevron, IconSearch, IconSpeaker } from "@/components/Icons";
@@ -17,6 +17,7 @@ import { onWordChanged } from "@/lib/client/word-events";
 import type { ListRow } from "@/lib/study";
 import type { RateResult } from "@/lib/scheduler";
 import { deriveStatus } from "@/lib/status";
+import { getSwr, setSwr, invalidateSwr } from "@/lib/client/swr-store";
 import "./wordbook.css";
 
 type Book = { id: string; name: string; type: "builtin" | "import" | "custom"; wordCount: number; learned: number; mastered: number; isCurrent: boolean; ownProgress?: boolean };
@@ -81,13 +82,12 @@ const pendingRequests = (p: Pending, bookId: string): Array<{ url: string; metho
     ? chunk(p.ids, BATCH_MAX).map((ids) => ({ url: `/api/wordbooks/${bookId}/words`, method: "DELETE" as const, body: { wordIds: ids } }))
     : chunk(p.ids, BATCH_MAX).map((ids) => ({ url: "/api/study/rate-batch", method: "POST" as const, body: { wordIds: ids, result: p.act, date: localToday(), wordbookId: bookId } }));
 
-export default function WordbookClient({ initialBook, initialError = "" }: { initialBook: Book | null; initialBookmark?: unknown; initialError?: string }) {
-  const { id } = useParams<{ id: string }>();
+export default function WordbookClient({ id, initialBook, initialError = "" }: { id: string; initialBook: Book | null; initialBookmark?: unknown; initialError?: string }) {
   const router = useRouter();
   const overlay = useWordOverlay();
   const { toast, hideToast } = useToast();
-  const { settings, update } = useMe();
-  const [book, setBook] = useState<Book | null>(initialBook);
+  const { me, settings, update } = useMe();
+  const [book, setBook] = useState<Book | null>(() => getSwr<Book>(`wordbook:${id}`, me?.id) ?? initialBook);
   const [loadErr, setLoadErr] = useState(initialError);
   const [data, setData] = useState<ListResp | null>(null);
   const [rows, setRows] = useState<ListRow[]>([]);
@@ -116,7 +116,7 @@ export default function WordbookClient({ initialBook, initialError = "" }: { ini
 
   const setRowsSync = (next: ListRow[]) => { rowsRef.current = next; setRows(next); };
   const setDataSync = (next: ListResp | null) => { dataRef.current = next; setData(next); };
-  const loadBook = useCallback(() => api<Book>(`/api/wordbooks/${id}`).then((b) => { setBook(b); setLoadErr(""); }).catch((e) => { setLoadErr((e as Error).message || "词库加载失败"); toast((e as Error).message); }), [id, toast]);
+  const loadBook = useCallback(() => api<Book>(`/api/wordbooks/${id}`).then((b) => { setBook(b); setSwr(`wordbook:${id}`, b, me?.id); setLoadErr(""); }).catch((e) => { setLoadErr((e as Error).message || "词库加载失败"); toast((e as Error).message); }), [id, toast, me?.id]);
   const fetchList = useCallback((cursor = 0, append = false, limit = PAGE) => {
     const u = new URLSearchParams({ status: filter, q, sort, cursor: String(cursor), limit: String(Math.min(MAX_LIMIT, limit)) });
     return api<ListResp>(`/api/wordbooks/${id}/words?${u}`).then((r) => {
@@ -131,14 +131,20 @@ export default function WordbookClient({ initialBook, initialError = "" }: { ini
     const loaded = dataRef.current?.nextCursor ?? rowsRef.current.length;
     return fetchList(0, false, Math.max(PAGE, loaded));
   }, [fetchList]);
+  const invalidateProgress = useCallback(() => {
+    invalidateSwr("home:today", me?.id);
+    invalidateSwr("wordbooks:list", me?.id);
+    invalidateSwr(`wordbook:${id}`, me?.id);
+  }, [id, me?.id]);
   const commit = useCallback(async (p: Pending) => {
     try {
       for (const { url, method, body } of pendingRequests(p, id)) {
         await api(url, { method, json: body });
       }
+      invalidateProgress();
       loadBook();
     } catch (e) { toast(`操作没有保存：${(e as Error).message}`); await refresh(); }
-  }, [id, refresh, loadBook, toast]);
+  }, [id, refresh, loadBook, toast, invalidateProgress]);
   /**
    * 把一批待定操作交给串行提交队列：不等网络返回就返回，调用方可以立刻接着操作。
    * 原来 doAct 里 await flush() 期间的新操作会被随后的赋值覆盖、永远提交不上去（审计 F051）。
@@ -210,11 +216,12 @@ export default function WordbookClient({ initialBook, initialError = "" }: { ini
     const beacon = () => {
       const p = pending.current; if (!p) return;
       clearTimeout(p.timer); pending.current = null;
+      invalidateProgress();
       for (const { url, method, body } of pendingRequests(p, id)) fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true, credentials: "same-origin" }).catch(() => {});
     };
     window.addEventListener("pagehide", beacon);
     return () => { window.removeEventListener("pagehide", beacon); beacon(); };
-  }, [id]);
+  }, [id, invalidateProgress]);
   // 详情浮层里打了分：这一页一直挂在浮层底下，不会因为返回而重新加载，得自己同步（需求 3.2.5）
   useEffect(() => onWordChanged(() => { refresh(); loadBook(); }), [refresh, loadBook]);
   useEffect(() => {
@@ -224,13 +231,14 @@ export default function WordbookClient({ initialBook, initialError = "" }: { ini
     return () => document.removeEventListener("keydown", onKey);
   }, [selectMode]);
 
-  async function setCurrent() { await api("/api/wordbooks/current", { method: "PUT", json: { wordbookId: id } }); toast("已设为当前学习词库"); loadBook(); loadList(); }
+  async function setCurrent() { await api("/api/wordbooks/current", { method: "PUT", json: { wordbookId: id } }); invalidateProgress(); toast("已设为当前学习词库"); loadBook(); loadList(); }
   async function addWord() {
     if (!addInput.trim() || busy) return;
     setBusy(true);
     try {
       const r = await api<{ added: string[]; existed: string[]; bad: string[] }>(`/api/wordbooks/${id}/words`, { method: "POST", json: { input: addInput } });
       if (r.bad.length && !r.added.length) toast("请输入一个英文单词"); else if (!r.added.length) toast("该单词已在词库中"); else toast("已添加");
+      invalidateProgress();
       setAddInput(""); await Promise.all([loadList(), loadBook()]);
     } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
   }

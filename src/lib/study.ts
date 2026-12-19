@@ -15,6 +15,7 @@ import { RUN_MAX_EXAMPLES } from "./run-plan";
 import { quotaFull, quotaFullMessage, type BookQuota } from "./wordbook-quota";
 import { fetchAndCacheExamples } from "./youdao-examples";
 import { RICH_SOURCE, upgradeWordWithYoudaoRich } from "./youdao-rich";
+import { buildWordFingerprint } from "./offline-fingerprint";
 import { wordCategories } from "./categories-db";
 import type { WordCategory } from "./categories";
 import { hasLocked, lockedOf, withoutLocked, type LockedBlocks } from "./locked";
@@ -86,6 +87,8 @@ export async function wordStatusFor(userId: string, wordId: string, scope: Scope
 
 export type WordDetail = {
   id: string; spelling: string; display: string | null;
+  /** 词条内容指纹（协议版本 + 词典/AI/笔记更新时间），供离线缓存增量比对 */
+  fp?: string;
   /** 有本词资料的厂商（按 AI_PROVIDERS 顺序），详情页顶部的来源切换用 */
   aiAvailable: AiProvider[];
   /** 词条展示视图：词典字段 + AI 字段，含兜底 */
@@ -202,7 +205,7 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
     wordStatusFor(userId, word.id, scope),
     prisma.userWordNote.findUnique({ where: { userId_wordId: { userId, wordId: word.id } } }),
     prisma.studyLog.findMany({ where: { userId, wordId: word.id, scope }, orderBy: [{ studyDate: "asc" }, { studiedAt: "asc" }], take: 200 }),
-    prisma.word.findUnique({ where: { id: word.id }, select: aiDetailSelect(primary) }),
+    prisma.word.findUnique({ where: { id: word.id }, select: { dictUpdatedAt: true, ...aiDetailSelect(primary) } }),
     // 同类词成员的主释义按用户选的资料来源取，与单词列表同一口径
     wordCategories(word.id, settings.aiProvider),
     lookupDerived(word),
@@ -225,11 +228,13 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
     const upgraded = await upgradeWordWithYoudaoRich(word.id, word.spelling);
     if (upgraded) {
       const [freshWord, freshAi] = await Promise.all([
-        prisma.word.findUnique({ where: { id: word.id }, select: { phonetic: true, translation: true } }),
+        prisma.word.findUnique({ where: { id: word.id }, select: { phonetic: true, translation: true, dictUpdatedAt: true } }),
         prisma.word.findUnique({ where: { id: word.id }, select: aiDetailSelect("deepseek") }),
       ]);
       if (freshWord?.phonetic) word = { ...word, phonetic: freshWord.phonetic };
       if (freshWord?.translation) word = { ...word, translation: freshWord.translation };
+      if (ai && freshWord) ai.dictUpdatedAt = freshWord.dictUpdatedAt;
+      if (ai && freshAi?.aiDeepseek) ai.aiDeepseek = freshAi.aiDeepseek;
       row = freshAi ? aiRowOf(freshAi, "deepseek") : row;
     }
   }
@@ -242,16 +247,17 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
   const spStem = spLower.includes(" ") ? spLower.split(/\s+/)[0] : spLower.slice(0, Math.min(spLower.length, 4));
   const spRe = spStem.length >= 3 ? new RegExp(`\\b${spStem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i") : null;
   const hasStemMatch = !spRe || view.examples.some((e) => spRe.test(e.en));
+  let examplesRefreshedAt: Date | null = null;
   if (view.examples.length === 0 && word.id) {
     const fetched = await fetchAndCacheExamples(word.id, word.spelling, { preferShort: true });
-    if (fetched.length) view.examples = fetched;
+    if (fetched.length) { view.examples = fetched; examplesRefreshedAt = new Date(); }
   } else if (word.id && (!hasStemMatch || view.examples.every((e) => e.en.trim().length > 95))) {
     // 现有例句全是不含本词词干的同形乌龙句（如 grind→ground）或全是超长难句时，自动重抓干净短句并覆盖缓存
     const fetched = await fetchAndCacheExamples(word.id, word.spelling, {
       preferShort: true,
       existing: hasStemMatch ? view.examples : undefined,
     });
-    if (fetched.length) view.examples = fetched;
+    if (fetched.length) { view.examples = fetched; examplesRefreshedAt = new Date(); }
   }
   if (!view.phonetic && word.id) {
     const yd = await fetchYoudaoDict(word.spelling);
@@ -268,8 +274,14 @@ export async function buildWordDetail(userId: string, word: DictPart & { id: str
   const shortEx = view.examples.filter((e) => e.en.trim().length <= 85);
   const longEx = view.examples.filter((e) => e.en.trim().length > 85);
   view.examples = [...shuffled(shortEx), ...longEx];
+  const fp = buildWordFingerprint({
+    dictUpdatedAt: ai?.dictUpdatedAt,
+    deepseekAt: examplesRefreshedAt ?? ai?.aiDeepseek?.generatedAt,
+    openaiAt: ai?.aiOpenai?.generatedAt,
+    noteUpdatedAt: note?.updatedAt,
+  });
   return {
-    id: word.id, spelling: word.spelling, display: word.display ?? null, view,
+    id: word.id, spelling: word.spelling, display: word.display ?? null, fp, view,
     aiAvailable,
     freq: wordFreq(word),
     categories,

@@ -2,6 +2,7 @@ import { withUser, ok } from "@/lib/api";
 import { prisma } from "@/lib/db";
 import { buildTodayQueue, scopeOfBook, toProgressState, schedulerOptions } from "@/lib/study";
 import { resolveToday } from "@/lib/dates";
+import { buildWordFingerprint } from "@/lib/offline-fingerprint";
 
 export const GET = withUser(async (req, _ctx, user) => {
   const params = new URL(req.url).searchParams;
@@ -34,7 +35,40 @@ export const GET = withUser(async (req, _ctx, user) => {
     const key = `${w.scope}:${w.wordId}`;
     if (!targets.has(key)) targets.set(key, w);
   }
+  const targetList = [...targets.values()];
+  const targetWordIds = [...new Set(targetList.map((w) => w.wordId))];
+  const [wordStamps, noteStamps] = targetWordIds.length
+    ? await Promise.all([
+        prisma.word.findMany({
+          where: { id: { in: targetWordIds } },
+          select: {
+            id: true,
+            dictUpdatedAt: true,
+            aiDeepseek: { select: { generatedAt: true } },
+            aiOpenai: { select: { generatedAt: true } },
+          },
+        }),
+        prisma.userWordNote.findMany({
+          where: { userId: user.id, wordId: { in: targetWordIds } },
+          select: { wordId: true, updatedAt: true },
+        }),
+      ])
+    : [[], []];
+  const wordStampMap = new Map(wordStamps.map((w) => [w.id, w]));
+  const noteStampMap = new Map(noteStamps.map((n) => [n.wordId, n.updatedAt]));
+  const targetsWithFp = targetList.map((t) => {
+    const ws = wordStampMap.get(t.wordId);
+    return {
+      ...t,
+      fp: buildWordFingerprint({
+        dictUpdatedAt: ws?.dictUpdatedAt,
+        deepseekAt: ws?.aiDeepseek?.generatedAt,
+        openaiAt: ws?.aiOpenai?.generatedAt,
+        noteUpdatedAt: noteStampMap.get(t.wordId),
+      }),
+    };
+  });
   const { extToken: _token, ...safeSettings } = queue.settings;
   void _token;
-  return ok({ today, bookId: queue.bookId, scope, settings: { ...safeSettings, extToken: "" }, scheduler, targets: [...targets.values()], nextNewIds: news.map((w) => w.wordId), excluded });
+  return ok({ today, bookId: queue.bookId, scope, settings: { ...safeSettings, extToken: "" }, scheduler, targets: targetsWithFp, nextNewIds: news.map((w) => w.wordId), excluded });
 });

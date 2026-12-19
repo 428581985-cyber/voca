@@ -8,11 +8,12 @@ import { smartGroupGoal } from "@/lib/study-group";
 import { playbackText } from "@/lib/tts/text";
 import { dbAll, dbBatch, dbCommit, dbDelete, dbGet, dbPut } from "./offline-store";
 import { canDownload, download, DownloadStopped, initOfflineControls, offlineControls, resourceWrite, setOfflineControls } from "./offline-controls";
+import { OFFLINE_DETAIL_VERSION } from "@/lib/offline-fingerprint";
 
 type Basic = { id: string; spelling: string; display: string | null; phonetic: string | null; translation: string | null; exchange: string | null };
-type Target = Partial<QueueItem> & { wordId: string; spelling: string; bookId: string | null; scope: string; kind: "new" | "review"; progress?: ProgressState };
+type Target = Partial<QueueItem> & { wordId: string; spelling: string; bookId: string | null; scope: string; kind: "new" | "review"; progress?: ProgressState; fp?: string };
 type Plan = { today: string; bookId: string | null; scope: string; settings: ShellUser["settings"]; targets: Target[]; nextNewIds?: string[]; scheduler: SchedulerOptions; excluded: Array<{ wordId: string; scope: string; status: string }> };
-type Full = { detail: WordDetail; saved: number; audioReady?: string };
+type Full = { detail: WordDetail; saved: number; audioReady?: string; v?: number; fp?: string };
 type Rate = { wordId: string; result: RateResult; clientTs?: string; date?: string; wordbookId?: string; practice?: boolean; lapsed?: boolean; easy?: boolean; practiceRated?: boolean; offlineBaseReps?: number; preview?: boolean };
 export type Outbox = { key: string; userId: string; body: Rate; created: number; baseReps: number };
 export type OfflineStatus = { phase: string; basic: number; basicTotal: number; full: number; fullTotal: number; audio: number; audioTotal: number; pending: number; lastSync?: number; error?: string; paused?: boolean; enabled?: boolean; persistent?: boolean; shell?: boolean; connected?: boolean; syncing?: boolean; syncedAt?: number };
@@ -105,11 +106,16 @@ async function ensureFull(target: Target, force = false): Promise<Full> {
     if (!await canDownload()) throw new DownloadStopped();
     if (account?.id !== user.id) throw new Error("账号已切换，停止旧账号下载");
     let entry = await dbGet<Full>(k);
-    // Refresh daily and after explicit collection / generation changes.
-    if (force || !entry || Date.now() - entry.saved > 86400000) {
+    // 仅在首次缓存、全局协议版本升级、服务端内容指纹变化或显式强制刷新时重拉，未变更则跳过。
+    if (
+      !entry ||
+      force ||
+      entry.v !== OFFLINE_DETAIL_VERSION ||
+      Boolean(target.fp && entry.fp !== target.fp)
+    ) {
       const detail = await download<WordDetail>(`/api/words/${encodeURIComponent(target.spelling)}?date=${day()}${target.bookId ? `&book=${encodeURIComponent(target.bookId)}` : ""}`, (r) => r.json());
       if (account?.id !== user.id) throw new Error("账号已切换，停止旧账号下载");
-      entry = { detail, saved: Date.now() };
+      entry = { detail, saved: Date.now(), v: OFFLINE_DETAIL_VERSION, fp: detail.fp ?? target.fp };
       await resourceWrite(() => dbPut(k, entry));
     }
     const audio = await caches.open(AUDIO_CACHE);
@@ -322,8 +328,8 @@ export async function rememberResponse(path: string, data: unknown, method: stri
     const k = fullKey(account.id, detail.spelling, bookId);
     const old = await dbGet<Full>(k);
     const sameExamples = old && JSON.stringify(old.detail.view.examples.map((e) => e.en).sort()) === JSON.stringify(detail.view.examples.map((e) => e.en).sort());
-    await resourceWrite(() => dbPut(k, { detail, saved: Date.now(), ...(sameExamples ? { audioReady: old.audioReady } : {}) }));
-    await pin([{ wordId: detail.id, spelling: detail.spelling, bookId, scope: detail.ownProgress ? bookId || "" : "", kind: detail.progress.status === "new" ? "new" : "review", progress: detail.progress }]);
+    await resourceWrite(() => dbPut(k, { detail, saved: Date.now(), v: OFFLINE_DETAIL_VERSION, fp: detail.fp ?? old?.fp, ...(sameExamples ? { audioReady: old.audioReady } : {}) }));
+    await pin([{ wordId: detail.id, spelling: detail.spelling, bookId, scope: detail.ownProgress ? bookId || "" : "", kind: detail.progress.status === "new" ? "new" : "review", progress: detail.progress, fp: detail.fp }]);
   }
   if (method === "GET" && u.pathname === "/api/study/session") await dbPut(`sessions:${account.id}`, data);
   if (method !== "GET" && u.pathname !== "/api/study/rate" && u.pathname !== "/api/study/session" && /^\/api\/(my-words|wordbooks|settings|words\/)/.test(u.pathname)) {

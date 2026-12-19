@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import WordDetail from "@/components/WordDetail";
@@ -11,7 +11,8 @@ import CollectModal, { type CollectTarget } from "@/components/CollectModal";
 import { IconSpeaker, IconTap } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { api, localToday } from "@/lib/client/api";
-import { takeStudyQueue } from "@/lib/client/prefetch";
+import { invalidateSwr } from "@/lib/client/swr-store";
+import { invalidateStudyQueues, studyQueueUrl, takeStudyQueue } from "@/lib/client/prefetch";
 import { flushPendingRates, isRetriableRateError, stashPendingRate, readPendingRates, removePendingRate } from "@/lib/client/pending-rates";
 import { useMe } from "@/lib/client/useMe";
 import { onWordChanged } from "@/lib/client/word-events";
@@ -60,6 +61,12 @@ type TodayResp = {
 };
 
 const ACTIVE_WINDOW = 7;
+
+function invalidateProgress(userId?: string) {
+  invalidateSwr("home:today", userId);
+  invalidateSwr("stats:", userId);
+  invalidateStudyQueues();
+}
 
 const sessionKeyOf = (mode: string, extra: boolean, userId?: string) => `voca_active_group_${mode}_${extra ? "extra" : "std"}_${userId || "anonymous"}`;
 type Availability = Pick<TodayResp, "stats" | "reviewIds" | "completedIds">;
@@ -140,15 +147,26 @@ function taskOf(item: Item): TaskType {
 
 /** 流式词池无需固定插队函数 */
 
-function Study() {
-  const router = useRouter();
+function StudySession() {
   const params = useSearchParams();
   const extra = params.get("extra") === "1";
   const free = params.get("free") === "1";
   const modeParam = params.get("mode");
   const mode = modeParam === "learn" || modeParam === "review" ? modeParam : "all";
-  const { settings, loading: meLoading } = useMe();
   const userId = useUser()?.id;
+  const sk = sessionKeyOf(free ? "free_" + mode : mode, extra, userId);
+  return <Study key={sk} {...{ sk, userId, mode, extra, free }} />;
+}
+
+function Study({ sk, userId, mode, extra, free }: {
+  sk: string;
+  userId?: string;
+  mode: "all" | "learn" | "review";
+  extra: boolean;
+  free: boolean;
+}) {
+  const router = useRouter();
+  const { settings, loading: meLoading } = useMe();
   const CARRY_KEY = `voca_carry_stages_${userId || "anonymous"}`;
   const { toast } = useToast();
   const [pool, setPool] = useState<Item[]>([]);
@@ -162,7 +180,7 @@ function Study() {
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
   const [difficultyPreview, setDifficultyPreview] = useState<{ key: string; value: number | null } | null>(null);
-  const [replayed, setReplayed] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [frontDetail, setFrontDetail] = useState<Detail | null>(null);
   const [exFromTop, setExFromTop] = useState<number | null>(null);
   const [autoPlayingEx, setAutoPlayingEx] = useState(false);
@@ -254,17 +272,13 @@ function Study() {
     return request;
   }, []);
 
-  useEffect(() => {
-    if (!userId) { setReplayed(true); return; }
-    let on = true;
-    flushPendingRates(userId).finally(() => { if (on) setReplayed(true); });
-    return () => { on = false; };
-  }, [userId]);
-
-  useEffect(() => {
-    if (!replayed) return;
+  useLayoutEffect(() => {
     let cancelled = false;
-    const sk = sessionKeyOf(mode, extra, userId);
+    let displayed = false;
+    let interacted = false;
+    const markInteraction = () => { if (displayed) interacted = true; };
+    window.addEventListener("pointerdown", markInteraction, true);
+    window.addEventListener("keydown", markInteraction, true);
 
     type StudySnap = {
       date: string;
@@ -296,7 +310,7 @@ function Study() {
 
     const isUsableSnap = (snap: StudySnap | null | undefined): snap is StudySnap => {
       if (!snap || snap.date !== localToday() || !snap.curId || snap.done >= snap.total) return false;
-      return Array.isArray(snap.pool) && snap.pool.some((x) => !x.graduated && !x.mastered);
+      return Array.isArray(snap.pool) && snap.pool.some((x) => x.wordId === snap.curId && !x.graduated && !x.mastered);
     };
 
     const applySnap = (snap: StudySnap) => {
@@ -306,74 +320,17 @@ function Study() {
       setStep(snap.step);
       setDone(snap.done);
       setTotal(snap.total);
-      if (Array.isArray(snap.summary)) summaryRef.current = snap.summary;
-      if (snap.counts) counts.current = snap.counts;
+      summaryRef.current = snap.summary ?? [];
+      counts.current = snap.counts ?? { know: 0, all: 0, newN: 0, reviewN: 0, masterN: 0 };
       setStatus("ready");
     };
 
-    (async () => {
-      const localSnap = readLocalSnap();
-      const url = extra
-        ? `/api/study/extra?date=${localToday()}`
-        : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}${free ? "&free=1" : ""}`;
-      // 复习每次进入都读取最新数量，不能被旧断点或悬停预取的队列锁成 20 个。
-      const [cloudSync, reviewQueue] = await Promise.all([
-        api<SyncResp>("/api/study/session").catch(() => null),
-        mode === "review" ? api<TodayResp>(url).catch((e) => {
-          // 暂时断网时仍可接着保存的进度背；网络正常时始终使用本次最新队列。
-          if (!isRetriableRateError(e)) throw e;
-          return null;
-        }) : Promise.resolve(null),
-      ]);
-      if (cancelled) return;
-
-      // The cloud response is already scoped to this user; safely adopt their old key once.
-      const legacyKey = `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
-      const cloudSnap = cloudSync?.sessions?.[sk] ?? cloudSync?.sessions?.[legacyKey] ?? null;
-      if (reviewQueue) availabilityRef.current = reviewQueue;
-      const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
-      let localClearedAt = 0;
-      try { localClearedAt = Number(localStorage.getItem(`${sk}:clearedAt`) ?? 0); } catch { /* ignore */ }
-      const effectiveClearedAt = Math.max(cloudClearedAt, localClearedAt);
-      const localAt = Number(localSnap?.updatedAt ?? 0);
-      const cloudAt = Number(cloudSnap?.updatedAt ?? 0);
-
-      const cloudValid = isUsableSnap(cloudSnap) && cloudAt > effectiveClearedAt && (!reviewQueue || cloudSnap.bookId === reviewQueue.bookId);
-      const localValid = isUsableSnap(localSnap) && localAt > effectiveClearedAt && (!reviewQueue || localSnap.bookId === reviewQueue.bookId);
-      const saved = cloudValid && (!localValid || cloudAt >= localAt) ? cloudSnap : localValid ? localSnap : null;
-      if (saved) {
-        if (!reviewQueue) {
-          availabilityRef.current = saved.availability ?? null;
-          if (!saved.availability) void api<TodayResp>(url).then((r) => { if (!cancelled) availabilityRef.current = r; }).catch(() => {});
-          applySnap(saved);
-          return;
-        }
-        if (reviewQueue.hasBook) {
-          const fresh: Item[] = reviewQueue.items.map((it) => ({ ...it, stage: 0, active: false, dueAt: 0, graduated: false, mastered: false }));
-          const resumed = reconcileReviewGroup(
-            saved,
-            fresh,
-            reviewQueue.reviewIds ?? fresh.map((it) => it.wordId),
-            reviewQueue.settings?.reviewGroupSize ?? 20,
-            !free,
-          );
-          const next = resumed.curId
-            ? { nextPool: resumed.pool, nextId: resumed.curId }
-            : pickNextWord(resumed.pool, saved.step, null);
-          if (next.nextId && resumed.total > saved.done) {
-            applySnap({ ...saved, pool: next.nextPool, curId: next.nextId, total: resumed.total });
-            return;
-          }
-        }
-      }
-      if (effectiveClearedAt >= localAt) {
-        try { localStorage.removeItem(sk); } catch { /* ignore */ }
-      }
-
-      // 开启新一轮：同步结转词（比较本地与云端 carry，取较新的）。
-      const r = reviewQueue ?? await takeStudyQueue<TodayResp>(url);
-      if (cancelled) return;
+    const startGroup = (r: TodayResp, cloudSync: SyncResp | null) => {
+      setDone(0);
+      summaryRef.current = [];
+      counts.current = { know: 0, all: 0, newN: 0, reviewN: 0, masterN: 0 };
       availabilityRef.current = r;
+      if (!r.hasBook || !r.items.length) { setPool([]); setCurId(null); }
       if (!r.hasBook) { setStatus("nobook"); return; }
       bookRef.current = r.bookId;
       if (!r.items.length) { setStatus("empty"); return; }
@@ -425,12 +382,113 @@ function Study() {
       const goal = Math.min(r.groupGoal ?? 10, initial.length);
       setTotal(goal);
       setStatus("ready");
-      counts.current.newN = 0;
-      counts.current.reviewN = 0;
-    })().catch((e) => { if (!cancelled) { setStatus("error"); toast((e as Error).message); } });
+    };
 
-    return () => { cancelled = true; };
-  }, [extra, mode, toast, replayed, userId, CARRY_KEY]);
+    const localSnap = readLocalSnap();
+    let localClearedAt = 0;
+    try { localClearedAt = Number(localStorage.getItem(`${sk}:clearedAt`) ?? 0); } catch { /* ignore */ }
+    const localAt = Number(localSnap?.updatedAt ?? 0);
+    const resumedLocal = isUsableSnap(localSnap) && localAt > localClearedAt;
+    const url = studyQueueUrl(mode, extra, free);
+    if (resumedLocal) {
+      availabilityRef.current = localSnap.availability ?? null;
+      applySnap(localSnap);
+      displayed = true;
+    }
+
+    // 新组立即消费预取；同一个结果也用于后续复习断点比对。
+    let previewAllowed = true;
+    const queue = resumedLocal ? null : Promise.resolve().then(async () => {
+      if (cancelled) return null;
+      const r = await takeStudyQueue<TodayResp>(url);
+      if (previewAllowed && !cancelled && r.hasBook && r.items.length) {
+        startGroup(r, null);
+        displayed = true;
+      }
+      return r;
+    }).catch(() => null);
+
+    (async () => {
+      const pending = userId && readPendingRates(userId).length > 0;
+      if (userId) {
+        const flush = flushPendingRates(userId).catch(() => {});
+        rateChain.current = flush;
+        await flush;
+        if (pending) invalidateProgress(userId);
+      }
+      if (cancelled) return;
+      const [cloudSync, initialQueue] = await Promise.all([
+        api<SyncResp>("/api/study/session").catch(() => null),
+        mode === "review" && (resumedLocal || pending) ? api<TodayResp>(url).catch(() => null) : queue,
+      ]);
+      if (cancelled || completedRef.current || pendingSummaryRef.current) return;
+      previewAllowed = false;
+      const reviewQueue = mode === "review" ? initialQueue : null;
+      const legacyKey = `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
+      const cloudSnap = cloudSync?.sessions?.[sk] ?? (free ? null : cloudSync?.sessions?.[legacyKey]) ?? null;
+      const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
+      const effectiveClearedAt = Math.max(cloudClearedAt, localClearedAt);
+      const cloudAt = Number(cloudSnap?.updatedAt ?? 0);
+      const cloudValid = isUsableSnap(cloudSnap) && cloudAt > effectiveClearedAt && (!reviewQueue || cloudSnap.bookId === reviewQueue.bookId);
+      const localValid = isUsableSnap(localSnap) && localAt > effectiveClearedAt && (!reviewQueue || localSnap.bookId === reviewQueue.bookId);
+      // 已进入答题流程时保留当前卡。仅触碰过页面时允许明确更新的跨设备进度接管。
+      const canSwitch = () => !cancelled && !completedRef.current && !pendingSummaryRef.current &&
+        !answerRequestRef.current && (!interacted || (resumedLocal &&
+          ((cloudValid && cloudAt > localAt + 2000) || cloudClearedAt > localAt)));
+      if (!canSwitch()) return;
+      if (reviewQueue) availabilityRef.current = reviewQueue;
+      const saved = cloudValid && (!localValid || cloudAt >= localAt) ? cloudSnap : localValid ? localSnap : null;
+      if (saved) {
+        if (!reviewQueue) {
+          availabilityRef.current = saved.availability ?? null;
+          if (!saved.availability && initialQueue) availabilityRef.current = initialQueue;
+          else if (!saved.availability) void api<TodayResp>(url).then((r) => { if (!cancelled) availabilityRef.current = r; }).catch(() => {});
+          if (saved !== localSnap) applySnap(saved);
+          return;
+        }
+        if (reviewQueue.hasBook) {
+          const fresh: Item[] = reviewQueue.items.map((it) => ({ ...it, stage: 0, active: false, dueAt: 0, graduated: false, mastered: false }));
+          const resumed = reconcileReviewGroup(
+            saved,
+            fresh,
+            reviewQueue.reviewIds ?? fresh.map((it) => it.wordId),
+            reviewQueue.settings?.reviewGroupSize ?? 20,
+            !free,
+          );
+          const next = resumed.curId
+            ? { nextPool: resumed.pool, nextId: resumed.curId }
+            : pickNextWord(resumed.pool, saved.step, null);
+          if (next.nextId && resumed.total > saved.done) {
+            applySnap({ ...saved, pool: next.nextPool, curId: next.nextId, total: resumed.total });
+            return;
+          }
+        }
+      }
+      if (displayed && !resumedLocal && !pending && (mode === "review" || !cloudSync?.carry?.items?.length)) return;
+      if (resumedLocal && cloudClearedAt >= localAt) {
+        try {
+          localStorage.setItem(`${sk}:clearedAt`, String(cloudClearedAt));
+          localStorage.removeItem(sk);
+        } catch { /* ignore */ }
+        displayed = false;
+        setStatus("loading");
+        setPool([]);
+        setCurId(null);
+      }
+      const r = pending && mode !== "review" ? await api<TodayResp>(url) : initialQueue ?? await takeStudyQueue<TodayResp>(url);
+      if (canSwitch()) startGroup(r, cloudSync);
+    })().catch((e) => {
+      if (!cancelled && !displayed) { setStatus("error"); toast((e as Error).message); }
+    }).finally(() => {
+      if (!cancelled) setChecked(true);
+    });
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("pointerdown", markInteraction, true);
+      window.removeEventListener("keydown", markInteraction, true);
+    };
+  }, [extra, free, mode, toast, sk, userId, CARRY_KEY]);
 
   // Refresh near the end, while the learner is still answering. Pending local completions
   // are subtracted at navigation time, so the summary never waits for a rating request.
@@ -450,9 +508,7 @@ function Study() {
     const unseenCount = pool.filter((x) => !x.active && !x.graduated && !x.mastered).length;
     if (unseenCount > 5) return;
     refillingRef.current = true;
-    const url = extra
-      ? `/api/study/extra?date=${localToday()}`
-      : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
+    const url = studyQueueUrl(mode, extra, free);
     api<TodayResp>(url).then((r) => {
       if (!alive.current) return;
       setPool((prev) => {
@@ -476,12 +532,14 @@ function Study() {
     }).catch(() => {}).finally(() => {
       refillingRef.current = false;
     });
-  }, [status, mode, extra, pool, done, total]);
+  }, [status, mode, extra, free, pool, done, total]);
 
   // 实时保存本组断点进度：同步写 localStorage（0ms）+ 后台静默同步云端（电脑与手机无缝续背）
   useEffect(() => {
     if (completedRef.current || status !== "ready" || !pool.length || !curId || done >= total || inGroupSpell) return;
-    const sk = sessionKeyOf(mode, extra, userId);
+
+    // 核对前不刷新旧断点的时间戳，真实作答仍立即保存。
+    if (!checked && !answerRequestRef.current) return;
     const snapshot = {
       date: localToday(),
       bookId: bookRef.current,
@@ -516,7 +574,7 @@ function Study() {
         saveTimerRef.current = null;
       }
     };
-  }, [status, pool, curId, step, done, total, mode, extra, inGroupSpell, userId]);
+  }, [status, pool, curId, step, done, total, sk, inGroupSpell, checked]);
 
   useEffect(() => onWordChanged((s) => { cache.current.delete(s); }), []);
   useEffect(() => { alive.current = true; return () => { alive.current = false; stopSpeaking(); }; }, []);
@@ -578,6 +636,7 @@ function Study() {
         if (persisted && userId && JSON.stringify(readPendingRates(userId)[0]) !== serialized) return null;
         const result = await api<RateResponse>("/api/study/rate", { method: "POST", json: body });
         if (userId) removePendingRate(userId, body);
+        invalidateProgress(userId);
         return result;
       } catch (e) {
         if (!isRetriableRateError(e)) { if (userId) removePendingRate(userId, body); toast(`保存失败：${(e as Error).message}`); }
@@ -707,6 +766,7 @@ function Study() {
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
     completedRef.current = true;
+    invalidateProgress(userId);
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -715,7 +775,6 @@ function Study() {
     setTotal(finalGoal);
     try {
       const now = Date.now();
-      const sk = sessionKeyOf(mode, extra, userId);
       const carryItems = mode === "review"
         ? []
         : finalPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
@@ -758,7 +817,7 @@ function Study() {
     } catch { /* ignore */ }
     // 纯路径跳转 100% 命中 router.prefetch("/study/done") 缓存，消除动态 query 导致的跨网 RSC 延迟
     navigateStudy("/study/done", (url) => router.replace(url));
-  }, [router, extra, mode, userId, CARRY_KEY]);
+  }, [router, extra, mode, userId, sk, CARRY_KEY]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
     answerRequestRef.current++;
@@ -783,7 +842,6 @@ function Study() {
           }
           try {
             const now = Date.now();
-            const sk = sessionKeyOf(mode, extra, userId);
             localStorage.removeItem(sk);
             localStorage.setItem(`${sk}:clearedAt`, String(now));
             fetch("/api/study/session", {
@@ -823,7 +881,7 @@ function Study() {
     setCurId(picked.nextId);
     setStep(nextStep);
     window.scrollTo(0, 0);
-  }, [step, mode, extra, settings.spellAfterLearn, goSummary, userId]);
+  }, [step, mode, extra, settings.spellAfterLearn, goSummary, sk]);
 
   /** 答案页确认（全链路 0ms 乐观切词，后台静默落库，彻底消除按空格等待半秒） */
   const confirmAnswer = useCallback((action: AnswerOutcome) => {
@@ -2265,5 +2323,5 @@ function SpellCard({
 }
 
 export default function StudyPage() {
-  return <Suspense><Study /></Suspense>;
+  return <Suspense><StudySession /></Suspense>;
 }

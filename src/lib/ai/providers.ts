@@ -40,11 +40,11 @@ export const AI_RUN_SELECT = {
  * （顶部来源下拉的「无资料」）。原来两家整行都取，一半的数据取回来就扔了。
  */
 export function aiDetailSelect(primary: AiProvider) {
-  const stub = { select: { wordId: true } } as const;
+  const stub = { select: { wordId: true, generatedAt: true } } as const;
   return { aiOpenai: primary === "openai" ? true : stub, aiDeepseek: primary === "deepseek" ? true : stub };
 }
 /** `aiDetailSelect` 取回来的形状：选中那家是整行，其余是主键存根 */
-export type AiRowOrStub = WordAiRow | { wordId: string };
+export type AiRowOrStub = WordAiRow | { wordId: string; generatedAt: Date };
 export type AiDetailRow = WordAiRelations<AiRowOrStub>;
 /** 有本词资料的厂商（按 AI_PROVIDERS 顺序） */
 export const aiProvidersWithData = (w: AiDetailRow): AiProvider[] => AI_PROVIDERS.filter((p) => w[REL[p]]);

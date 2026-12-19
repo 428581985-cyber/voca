@@ -11,6 +11,7 @@ import { getCachedMyWords, setCachedMyWords } from "@/lib/client/prefetch";
 import { useMe } from "@/lib/client/useMe";
 import { prefetchWord, speakWord, voiceKeyOf } from "@/lib/client/speech";
 import { useWordOverlay } from "@/components/WordOverlay";
+import { getSwr, setSwr, invalidateSwr } from "@/lib/client/swr-store";
 import "./wordbooks.css";
 
 type Book = {
@@ -54,13 +55,13 @@ type MyWord = {
 const tabKey = (userId: string) => `aiword.wordbooks.tab.${userId}`;
 
 /** 极简暗夜词库页：「正在学习」「我的生词（统一生词列表）」「内置词库」 */
-export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: number }) {
+export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?: number }) {
   const router = useRouter();
   const overlay = useWordOverlay();
   const { toast } = useToast();
   const { me, settings } = useMe();
   const cachedMy = getCachedMyWords<{ words: MyWord[]; bookId: string | null; isCurrent: boolean }>();
-  const [books, setBooks] = useState<Book[] | null>(initial);
+  const [books, setBooks] = useState<Book[] | null>(() => getSwr<Book[]>("wordbooks:list", me?.id) ?? initial ?? null);
   const [myWords, setMyWords] = useState<MyWord[] | null>(cachedMy?.words ?? null);
   const [myBookId, setMyBookId] = useState<string | null>(cachedMy?.bookId ?? null);
   const [myIsCurrent, setMyIsCurrent] = useState(cachedMy?.isCurrent ?? false);
@@ -74,10 +75,12 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
   const loadBooks = useCallback(
     () =>
       api<{ wordbooks: Book[] }>("/api/wordbooks")
-        .then((r) => setBooks(r.wordbooks))
+        .then((r) => { setBooks(r.wordbooks); setSwr("wordbooks:list", r.wordbooks, me?.id); })
         .catch((e) => toast((e as Error).message)),
-    [toast],
+    [toast, me?.id],
   );
+
+  useEffect(() => { void loadBooks(); }, [loadBooks]);
 
   const loadMyWords = useCallback(
     () =>
@@ -140,6 +143,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
       setBooks((prev) => prev ? prev.map((b) => (b.id === bookId ? { ...b, isCurrent: r.added } : b)) : prev);
       if (bookId === myBookId) setMyIsCurrent(r.added);
       toast(r.added ? `已加入学习「${name}」` : `已移出「${name}」`);
+      invalidateSwr("home:today", me?.id);
       loadBooks();
       loadMyWords();
     } catch (e) {
@@ -162,6 +166,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
       setQuickInput("");
       toast(r.added ? `已加入「${r.spelling}」` : `「${r.spelling}」已在生词中`);
       loadMyWords();
+      invalidateSwr("home:today", me?.id);
       loadBooks();
     } catch (err) {
       toast((err as Error).message);
@@ -176,6 +181,7 @@ export default function WordbooksClient({ initial }: { initial: Book[]; maxOwn: 
     try {
       await api("/api/my-words", { method: "DELETE", json: { wordId: w.wordId } });
       toast(`已移出「${w.display ?? w.spelling}」`);
+      invalidateSwr("home:today", me?.id);
       loadBooks();
     } catch (err) {
       setMyWords(prev);

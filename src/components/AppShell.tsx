@@ -8,7 +8,7 @@ import RunPill from "./RunPill";
 import WordSearch from "./WordSearch";
 import { IconBooks, IconSettings, IconStats, IconStudy } from "./Icons";
 import { useUser } from "./UserContext";
-import { prefetchMyWords } from "@/lib/client/prefetch";
+import { prefetchHomeStats, prefetchMyWords, prefetchStats, prefetchWordbooks } from "@/lib/client/prefetch";
 import { APP_VERSION, checkVersion } from "@/lib/version";
 
 const NAV = [
@@ -44,19 +44,28 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
     return () => document.removeEventListener("visibilitychange", probe);
   }, []);
 
-  const links = NAV.map(({ key, label, href, Icon }) => (
-    <Link
-      key={key}
-      href={href}
-      prefetch={true}
-      className={key === nav ? "active" : undefined}
-      aria-label={label}
-      title={label}
-      onMouseEnter={key === "books" ? () => { void prefetchMyWords().catch(() => {}); } : undefined}
-    >
-      <Icon /><span>{label}</span>
-    </Link>
-  ));
+  const links = NAV.map(({ key, label, href, Icon }) => {
+    const uid = user?.id;
+    const warm = () => {
+      if (key === "study") prefetchHomeStats(uid);
+      else if (key === "books") { void prefetchMyWords().catch(() => {}); prefetchWordbooks(uid); }
+      else if (key === "stats") prefetchStats(uid);
+    };
+    return (
+      <Link
+        key={key}
+        href={href}
+        prefetch={true}
+        className={key === nav ? "active" : undefined}
+        aria-label={label}
+        title={label}
+        onMouseEnter={warm}
+        onPointerDown={warm}
+      >
+        <Icon /><span>{label}</span>
+      </Link>
+    );
+  });
   return (
     <>
       {!hideHeader && (
