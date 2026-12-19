@@ -107,12 +107,21 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [exportData, setExportData] = useState<{ title: string; words: ExportWordItem[] } | null>(null);
-  function openExport(onlySelected = false) {
-    const list = onlySelected ? rows.filter((r) => selected.has(r.id)) : rows;
+  function openExport() {
+    if (!selectMode) {
+      setSelectMode(true);
+      toast("请勾选要导出的单词，再点击底部「导出已选」");
+      return;
+    }
+    const list = rows.filter((r) => selected.has(r.id));
+    if (!list.length) {
+      toast("请勾选要导出的单词，再点击底部「导出已选」");
+      return;
+    }
     setExportData({
-      title: (book?.name ?? "词库") + (onlySelected ? " · 已选单词" : ""),
+      title: (book?.name ?? "词库") + " · 已选单词",
       words: list.map((r) => ({
-        spelling: r.spelling, display: r.display, pos: r.pos, def: r.def,
+        spelling: r.spelling, display: r.display, phonetic: r.phonetic, pos: r.pos, def: r.def,
         status: r.status, difficulty: r.difficulty, lapses: r.lapses, isLeech: r.isLeech,
       })),
     });
@@ -385,7 +394,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
               <div className="row">
                 <span className="sel-count">已选 {selected.size} 词</span>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set(rows.map((r) => r.id)))}>全选</button>
-                <button type="button" className="btn btn-ghost btn-sm" disabled={!selected.size} onClick={() => openExport(true)}>导出已选</button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={!selected.size} onClick={() => openExport()}>导出已选 ({selected.size})</button>
                 <span className="small faint grow">点击行勾选 · 操作后几秒内可撤销</span>
               </div>
               <div className="row acts">

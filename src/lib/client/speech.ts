@@ -185,10 +185,33 @@ async function speak(kind: Kind, text: string, key: VoiceKey, my: number): Promi
   return tts(text, key, kind === "word" ? 0.92 : 0.96, kind === "definition");
 }
 
+/**
+ * 同词防抖：`/study` 的「听音辨义 / 盲听」卡片出现时会自动发音一次，紧接着
+ * `.phonetic-row` 点击、快捷键 R、或 audio 失败回退 Web Speech 又触发一次同样的朗读，
+ * 两路声音叠在一起听起来就是「发音两次」。同一个词在 250ms 内重复触发直接忽略。
+ */
+const DEDUPE_MS = 250;
+let lastSpeak: { key: string; at: number } | null = null;
+function shouldSkipDup(kind: Kind, word: string, key: VoiceKey): boolean {
+  const sig = `${kind}:${word.trim().toLowerCase()}:${key}`;
+  const now = Date.now();
+  if (lastSpeak && lastSpeak.key === sig && now - lastSpeak.at < DEDUPE_MS) return true;
+  lastSpeak = { key: sig, at: now };
+  return false;
+}
+
 /** 读单词 */
-export async function speakWord(word: string, key: VoiceKey) { const my = begin(); await speak("word", word, key, my); }
+export async function speakWord(word: string, key: VoiceKey) {
+  if (shouldSkipDup("word", word, key)) return;
+  const my = begin();
+  await speak("word", word, key, my);
+}
 /** 读句子 */
-export async function speakSentence(text: string, key: VoiceKey) { const my = begin(); await speak("sentence", text, key, my); }
+export async function speakSentence(text: string, key: VoiceKey) {
+  if (shouldSkipDup("sentence", text, key)) return;
+  const my = begin();
+  await speak("sentence", text, key, my);
+}
 /** 进入详情自动朗读：单词 → 例句，串行；被自动播放策略拦住或被新的朗读打断就停。
  *  详情页只传第一个例句（例句顺序由接口每次随机），学习卡答案态同理 */
 export async function speakSequence(
@@ -198,6 +221,8 @@ export async function speakSequence(
   gapMs = 350,
   hooks?: { onSentenceStart?: () => void; onSentenceEnd?: () => void },
 ) {
+  // 自动朗读同样参与同词防抖：卡片出现时自动读一次，用户马上点音标不会再叠一遍
+  if (shouldSkipDup("word", word, key)) return;
   const my = begin();
   let r = await speak("word", word, key, my);
   for (const s of sentences) {
@@ -216,6 +241,7 @@ export async function speakSequence(
  * 串行且沿用 speakSequence 的中断规则——被新的朗读打断、或被浏览器自动播放策略拦住，就不再读后面那段。
  */
 export async function speakWordAndDef(word: string, def: string | null | undefined, key: VoiceKey) {
+  if (shouldSkipDup("word", word, key)) return;
   const my = begin();
   const r = await speak("word", word, key, my);
   if (!def || my !== seq || r === "stopped" || r === "blocked") return;

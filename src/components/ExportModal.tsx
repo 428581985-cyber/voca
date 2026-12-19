@@ -31,6 +31,7 @@ export default function ExportModal({ open, onClose, title, words }: {
   const [format, setFormat] = useState<typeof FORMATS[number][0]>("pdf");
   const [mode, setMode] = useState<ExportMode>("en2zh");
   const [columns, setColumns] = useState<ExportColumns>(2);
+  const [wordsPerPage, setWordsPerPage] = useState(40);
   const [theme, setTheme] = useState<ImageTheme>("print");
   const [shuffled, setShuffled] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState(0);
@@ -60,15 +61,15 @@ export default function ExportModal({ open, onClose, title, words }: {
   }, [words, shuffled, shuffleSeed]);
   const reshuffle = () => setShuffleSeed(seed => (seed + 1 + Math.floor(Math.random() * 0xfffffffe)) >>> 0);
   const options: ExportOptions = useMemo(() => ({
-    title, mode, columns, imageTheme: theme, showPhonetic,
+    title, mode, columns, wordsPerPage, imageTheme: theme, showPhonetic,
     includeAnswerKey: mode !== "both" && includeAnswerKey,
-  }), [title, mode, columns, theme, showPhonetic, includeAnswerKey]);
+  }), [title, mode, columns, wordsPerPage, theme, showPhonetic, includeAnswerKey]);
   const preview = useMemo(() => {
     if (!open) return { html: "", csv: { headers: [], rows: [] }, error: "" };
     try {
       return {
-        html: format === "pdf" ? buildWordsPdfHtml(orderedWords.slice(0, 16), options, true) : "",
-        csv: format === "csv" ? buildWordsCsvRows(orderedWords, options, 16) : { headers: [], rows: [] },
+        html: format === "pdf" ? buildWordsPdfHtml(orderedWords, options, true) : "",
+        csv: format === "csv" ? buildWordsCsvRows(orderedWords, options) : { headers: [], rows: [] },
         error: "",
       };
     } catch (error) {
@@ -86,7 +87,6 @@ export default function ExportModal({ open, onClose, title, words }: {
         setPngPreview({ url: "", error: error instanceof Error ? error.message : "预览失败，请重试", words: orderedWords, options });
       }
     };
-    render();
     void document.fonts.ready.then(render);
     return () => { cancelled = true; };
   }, [open, format, orderedWords, options]);
@@ -110,11 +110,12 @@ export default function ExportModal({ open, onClose, title, words }: {
     }
   }
 
+  const pageCount = Math.ceil(words.length / wordsPerPage) * (options.includeAnswerKey ? 2 : 1);
   const status = [
     MODES.find(([key]) => key === mode)?.[1],
     format !== "csv" ? (columns === 2 ? "双栏" : "单栏") : "CSV 表格",
     format === "png" ? THEMES.find(([key]) => key === theme)?.[1] : null,
-    options.includeAnswerKey ? "含末页答案表" : null,
+    options.includeAnswerKey ? "含答案表" : null,
     shuffled ? "乱序" : "原顺序",
   ].filter(Boolean).join(" · ");
 
@@ -147,8 +148,19 @@ export default function ExportModal({ open, onClose, title, words }: {
               <p className="exp-lbl">表格排版 · 栏数</p>
               <div className="exp-pills">{COLUMNS.map(([key, label]) => (
                 <button key={key} type="button" className={"exp-pill" + (columns === key ? " on" : "")}
-                  aria-pressed={columns === key} disabled={loading} onClick={() => setColumns(key)}>{label}</button>
+                  aria-pressed={columns === key} disabled={loading} onClick={() => {
+                    if (columns !== key) {
+                      setColumns(key);
+                      setWordsPerPage(key === 2 ? 40 : 20);
+                    }
+                  }}>{label}</button>
               ))}</div>
+              <label className="exp-lbl" style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
+                <span style={{ whiteSpace: "nowrap" }}>每页 {wordsPerPage} 词</span>
+                <input type="range" className="exp-range" min={10} max={60} step={2}
+                  aria-label="每页词数" value={wordsPerPage} disabled={loading}
+                  style={{ flex: 1, minWidth: 0 }} onChange={e => setWordsPerPage(Number(e.target.value))} />
+              </label>
               {format === "png" && <>
                 <p className="exp-lbl" style={{ marginTop: 12 }}>图片配色</p>
                 <div className="exp-pills">{THEMES.map(([key, label]) => (
@@ -174,11 +186,15 @@ export default function ExportModal({ open, onClose, title, words }: {
           </div>
           <section className="exp-preview" aria-label="导出预览">
             <div className="exp-preview-bar"><strong>实时预览</strong><span>{status}</span></div>
-            <p className="exp-lbl">{title} · 预览展示部分词条，导出包含全部 {words.length} 词{options.includeAnswerKey ? "；向下滚动查看同序号答案" : ""}</p>
+            <p className="exp-lbl">{title} · 共 {words.length} 词{format !== "csv" && <>
+              {" · 共 "}{pageCount} 页{options.includeAnswerKey && "（含答案）"}{pageCount > 2 && " · 预览前两页"}
+            </>}</p>
             {!words.length ? <p role="status">暂无可导出的词条</p> : preview.error ? <p role="alert">{preview.error}</p> : <>
               {format === "pdf" && <iframe className="exp-pdf-frame" title="PDF 方格表预览" sandbox="" srcDoc={preview.html} />}
               {format === "png" && (currentPng?.error ? <p role="alert">{currentPng.error}</p> : currentPng?.url
-                ? <img className="exp-png-img" src={currentPng.url} alt="图片方格表预览" /> : <p role="status">正在生成预览…</p>)}
+                ? <div style={{ overflowY: "auto", minHeight: 0, maxHeight: "65vh" }}>
+                  <img className="exp-png-img" style={{ height: "auto", maxHeight: "none" }} src={currentPng.url} alt="图片方格表预览" />
+                </div> : <p role="status">正在生成预览…</p>)}
               {format === "csv" && <div className="exp-csv-wrap"><table className="exp-csv-table">
                 <thead><tr>{preview.csv.headers.map((header, i) => <th key={i} scope="col">{header}</th>)}</tr></thead>
                 <tbody>{preview.csv.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>

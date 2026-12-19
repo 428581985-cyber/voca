@@ -72,6 +72,8 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
   const [sortBy, setSortBy] = useState<"newest" | "forget" | "stability" | "difficulty" | "alpha">("newest");
   const [adding, setAdding] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportSelectMode, setExportSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
 
@@ -222,11 +224,16 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
     return list;
   }, [myWords, quickInput, sourceFilter, sortBy]);
 
-  const exportWords = useMemo<ExportWordItem[]>(() => filteredMyWords.map((w) => ({
+  const exportWords = useMemo<ExportWordItem[]>(() => (myWords ?? []).filter((w) => selectedIds.has(w.wordId)).map((w) => ({
     spelling: w.spelling, display: w.display, phonetic: w.phonetic, pos: w.pos,
     def: w.def, status: w.status, stability: w.stability, difficulty: w.difficulty,
     lapses: w.lapses, isLeech: w.isLeech,
-  })), [filteredMyWords]);
+  })), [myWords, selectedIds]);
+  function exitExportSelect() {
+    setExportOpen(false);
+    setExportSelectMode(false);
+    setSelectedIds(new Set());
+  }
   const exportTitle = "我的生词" + (sourceFilter === "all" ? "" : ` · ${sourceFilter === "leech" ? "顽固词" : SOURCE_LABEL[sourceFilter]}`)
     + (quickInput.trim() ? ` · ${quickInput.trim()}` : "");
   const vk = voiceKeyOf(settings.accent, settings.voice);
@@ -297,7 +304,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
 
               <div className="books-panel">
                 <div className="mywords-toolbar">
-                  <button type="button" className="book-toggle" disabled={!filteredMyWords.length} onClick={() => setExportOpen(true)}>
+                  <button type="button" className="book-toggle" disabled={!filteredMyWords.length} onClick={() => setExportSelectMode(true)}>
                     <IconDownload /> 导出
                   </button>
                   <form className="mywords-add" onSubmit={addQuickWord}>
@@ -352,6 +359,15 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
                   </div>
                 </div>
 
+                {exportSelectMode && (
+                  <div className="btn-row" role="toolbar" aria-label="导出选词" style={{ flexWrap: "wrap", marginBottom: 12 }}>
+                    <span>已选 {exportWords.length} 词</span>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedIds((prev) => new Set([...prev, ...filteredMyWords.map((w) => w.wordId)]))}>全选当前</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedIds(new Set())}>取消勾选</button>
+                    <button type="button" className="btn btn-primary btn-sm" disabled={!exportWords.length} onClick={() => setExportOpen(true)}>确认导出 ({exportWords.length})</button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={exitExportSelect}>退出选词</button>
+                  </div>
+                )}
                 {myWords === null ? (
                   <p className="muted">加载中…</p>
                 ) : filteredMyWords.length ? (
@@ -361,10 +377,19 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
                         className="myword-row"
                         key={w.wordId}
                         onMouseEnter={() => {
+                          if (exportSelectMode) return;
                           overlay?.prefetchWordDetail(w.spelling);
                           prefetchWord(w.spelling, settings.accent);
                         }}
                         onClick={() => {
+                          if (exportSelectMode) {
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(w.wordId)) next.delete(w.wordId); else next.add(w.wordId);
+                              return next;
+                            });
+                            return;
+                          }
                           if (overlay) {
                             overlay.openWord(w.spelling);
                             return;
@@ -372,6 +397,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
                           router.push(`/word/${encodeURIComponent(w.spelling)}`);
                         }}
                       >
+                        {exportSelectMode && <span className={"myword-check" + (selectedIds.has(w.wordId) ? " on" : "")} aria-hidden="true" />}
                         <svg className={`myword-pie-svg st-${w.status}`} viewBox="0 0 20 20" aria-hidden>
                           <circle className="pie-ring" cx="10" cy="10" r="8" />
                           {w.pie > 0 && (
@@ -447,7 +473,12 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
           </div>
         )}
       </main>
-      <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} title={exportTitle} words={exportWords} />
+      <style jsx>{`
+        .myword-check { width: 20px; height: 20px; flex-shrink: 0; border: 2px solid currentColor; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; opacity: .5; }
+        .myword-check.on { background: var(--primary, #6366f1); border-color: var(--primary, #6366f1); color: white; opacity: 1; }
+        .myword-check.on::after { content: "✓"; font-size: 14px; }
+      `}</style>
+      <ExportModal open={exportOpen} onClose={exitExportSelect} title={exportTitle} words={exportWords} />
     </AppShell>
   );
 }

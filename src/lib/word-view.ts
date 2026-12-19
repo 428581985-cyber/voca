@@ -71,6 +71,42 @@ export function lemmaHint(spelling: string, exchange: string | null | undefined,
 
 const text = (s: string | null | undefined) => (s && s.trim() ? s.trim() : null);
 
+/**
+ * 音标去重清洗：ECDICT 里同一读音被逗号/斜杠/分号拼了两遍（如 `/ʌnˈjuːʒuəliˌʌnˈjuːʒuəli/`、`/a, a/`），
+ * 或者两个方言音标完全相同（如 `美 /a/ · 英 /a/`）时，只保留一份标准音标 `/a/`。
+ */
+export function cleanPhonetic(p: string | null | undefined): string | null {
+  let s = (p ?? "").trim();
+  if (!s) return null;
+  // 统一分隔符：, ； ; · 以及「美 /x/ 英 /y/」这类并列 → 单斜杠分段
+  s = s.replace(/\s*(?:美|英|us|uk)\s*/gi, "/").replace(/[·•|,，;；]+/g, "/");
+  // 折叠连续斜杠，切出各段
+  const segs = s.split(/\/+/).map((x) => x.trim()).filter(Boolean);
+  if (!segs.length) return null;
+  // 去掉「被拼在一起的两份」：`aˌa` / `a a` / `a'a` 这类同段重复
+  const dedupeInline = (seg: string): string => {
+    const t = seg.trim();
+    const n = t.length;
+    if (n >= 2 && n % 2 === 0) {
+      const half = t.slice(0, n / 2);
+      if (half.trim() === t.slice(n / 2).trim()) return half.trim();
+    }
+    // 中间只隔一个连接符的重复：ʌnˈjuːʒuəliˌʌnˈjuːʒuəli
+    for (let i = 1; i < n; i++) {
+      const left = t.slice(0, i).trim();
+      const rest = t.slice(i + 1).trim();
+      if (!left || !rest || left.length < 2) continue;
+      if (!/[ˌˌˌ.\-']/.test(t[i])) continue;
+      if (left === rest) return left;
+    }
+    return t;
+  };
+  const cleaned = segs.map(dedupeInline).filter(Boolean);
+  const uniq = Array.from(new Set(cleaned));
+  if (!uniq.length) return null;
+  return `/${uniq[0]}/`;
+}
+
 const DIRTY_MARKS = /[◎●※◆◇★☆#]/g;
 const POS_CANON: Record<string, string> = {
   "n.": "n.", "v.": "v.", "vt.": "v.", "vi.": "v.", "vt.&vi.": "v.", "vi.&vt.": "v.",
@@ -172,8 +208,8 @@ function buildCleanMeanings(translation: string | null | undefined, fallbackAi: 
 
 export function wordView(dict: DictPart & { spelling?: string }, ai: AiInput | null | undefined, provider: AiProvider | null = null): WordView {
   const a = ai ?? {};
-  const aiUs = text(a.phoneticUs), aiUk = text(a.phoneticUk);
-  const dictPh = formatPhonetic(dict.phonetic);
+  const aiUs = cleanPhonetic(a.phoneticUs), aiUk = cleanPhonetic(a.phoneticUk);
+  const dictPh = cleanPhonetic(formatPhonetic(dict.phonetic));
   const phonetic = aiUs || aiUk ? { us: aiUs ?? aiUk!, uk: aiUk ?? aiUs! } : dictPh ? { us: dictPh, uk: dictPh } : null;
   const aiMeanings = parseAi(AiMeaningsSchema, a.meanings);
   const cleanMeanings = buildCleanMeanings(dict.translation, aiMeanings, dict.definition);

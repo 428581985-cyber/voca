@@ -883,7 +883,7 @@ export async function wordbookProgress(userId: string, wordbookId: string): Prom
 }
 
 /** 单词列表一行：pos 是主释义的词性（没有就是空串），def 不再内嵌词性 */
-export type ListRow = { id: string; spelling: string; display: string | null; pos: string; def: string; status: WordStatus; pie: number; due: string | null; difficulty: number | null; lapses: number; isLeech: boolean };
+export type ListRow = { id: string; spelling: string; display: string | null; phonetic: string; pos: string; def: string; status: WordStatus; pie: number; due: string | null; difficulty: number | null; lapses: number; isLeech: boolean };
 
 /** 列表查询与书签定位共用的 SQL 片段：状态表达式、按厂商取的主释义、筛选条件、排序 */
 function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPreference, q: { status?: string; search?: string; sort?: string }) {
@@ -974,10 +974,12 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
   const master = await getConfigInt("study.master_interval");
   const { statusExpr, col, coreExpr, aiJoin, bookJoin, cte, where, orderBy, hasStatus, kw } = listQuery(userId, wordbookId, scope, settings.aiProvider, q);
 
-  type PageRow = { id: string; spelling: string; display: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; stability: number | null; due_date: Date | null; difficulty: number | null; reps: number | null; lapses: number | null };
+  type PageRow = { id: string; spelling: string; display: string | null; phonetic: string | null; translation: string | null; core: string | null; core_pos: string | null; status: WordStatus; interval: number | null; stability: number | null; due_date: Date | null; difficulty: number | null; reps: number | null; lapses: number | null };
   const [rows, countRows, leechRows] = await Promise.all([
     prisma.$queryRaw<PageRow[]>`
-      ${cte}SELECT ww.word_id AS id, w.spelling, w.display, w.translation, ${coreExpr} AS core, ${col("core_pos")} AS core_pos,
+      ${cte}SELECT ww.word_id AS id, w.spelling, w.display,
+             COALESCE(w.phonetic, ${col(settings.accent === "uk" ? "phonetic_uk" : "phonetic_us")}, ${col(settings.accent === "uk" ? "phonetic_us" : "phonetic_uk")}) AS phonetic,
+             w.translation, ${coreExpr} AS core, ${col("core_pos")} AS core_pos,
              (${statusExpr}) AS status, p.interval, p.stability, p.due_date, p.difficulty, p.reps, p.lapses
       ${bookJoin}${aiJoin}${where}
       ORDER BY ${orderBy} LIMIT ${limit} OFFSET ${cursor}`,
@@ -1004,7 +1006,7 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
     const reps = r.reps ?? 0;
     const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
     return {
-      id: r.id, spelling: r.spelling, display: r.display, pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
+      id: r.id, spelling: r.spelling, display: r.display, phonetic: r.phonetic ?? "", pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
       pie: pieProgress(r.status, r.stability ?? r.interval ?? 0, master),
       due: r.status === "learning" ? fromDate(r.due_date) : null,
       difficulty: diff,
