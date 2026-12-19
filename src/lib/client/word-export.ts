@@ -74,6 +74,11 @@ type Sheet = ReturnType<typeof settings>;
 
 function* pages(words: ExportWordItem[], sheet: Sheet, preview = false) {
   const { capacity } = sheet;
+  if (preview && sheet.answers && words.length > 0) {
+    yield { items: words.slice(0, capacity), start: 0, sheet, key: false };
+    yield { items: words.slice(0, capacity), start: 0, sheet: { ...sheet, mode: "both" as const, answers: false }, key: true };
+    return;
+  }
   let count = 0;
   for (const key of sheet.answers ? [false, true] : [false]) {
     const current: Sheet = key ? { ...sheet, mode: "both", answers: false } : sheet;
@@ -87,17 +92,18 @@ function* pages(words: ExportWordItem[], sheet: Sheet, preview = false) {
 
 function cleanIpa(value?: string | null) {
   const raw = singleLine(value);
-  const body = raw.replace(/^[/[]|[/\]]$/g, "");
+  if (!raw) return "";
+  const body = raw.replace(/^[/[]+|[/\]]+$/g, "").trim();
+  if (!body) return "";
   const parts = body.split(/\s*(?:[,，;；ˌ]|\/\s*\/|\]\s*\[)\s*/).filter(Boolean);
-  // Preserve stress marks in normal transcriptions, e.g. /ˌɪntəˈnæʃənəl/.
-  if (parts.length < 2 || !parts.every(part => part === parts[0])) return raw;
-  return raw.startsWith("/") ? "/" + parts[0] + "/" : raw.startsWith("[") ? "[" + parts[0] + "]" : parts[0];
+  const deduped = parts.length >= 2 && parts.every(part => part === parts[0]) ? parts[0] : body;
+  return `/${deduped}/`;
 }
 
 function cells(w: ExportWordItem, sheet: Sheet) {
   return {
     prompt: sheet.mode === "zh2en" ? meaning(w) : headword(w),
-    ipa: sheet.phonetic ? w.phonetic?.trim() : "",
+    ipa: sheet.phonetic ? cleanIpa(w.phonetic) : "",
     answer: sheet.mode === "both" ? meaning(w) : "",
   };
 }
@@ -134,7 +140,7 @@ export function buildWordsCsvRows(words: ExportWordItem[], opts: ExportOptions, 
     rows.push([], [answerLabel, ...headers.slice(1).map(() => "")]);
     rows.push(["序号", "英文", ...(sheet.phonetic ? ["音标"] : []), "中文释义"]);
     items.forEach((w, i) => {
-      rows.push([String(i + 1), headword(w), ...(sheet.phonetic ? [w.phonetic ?? ""] : []), meaning(w)]);
+      rows.push([String(i + 1), headword(w), ...(sheet.phonetic ? [cleanIpa(w.phonetic)] : []), meaning(w)]);
     });
   }
   return { headers, rows };

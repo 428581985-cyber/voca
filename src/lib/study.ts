@@ -603,14 +603,26 @@ function shuffle<T>(arr: T[]): T[] {
  * 每日新词量设得大、又选了随机顺序时，服务端实测要 230–330 ms。走的是同一套 where 条件与同一套
  * 配额算法，数字与真正进队列的条数一致。
  */
-export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review"; free?: boolean; groupSize?: number; poolSize?: number } = {}) {
-  const [settings, bookId] = await Promise.all([getSettings(userId), getCurrentWordbookId(userId)]);
+export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review" | "leech"; free?: boolean; groupSize?: number; poolSize?: number } = {}) {
+  const leech = opts.mode === "leech";
+  const globalLearning = { userId, scope: GLOBAL_SCOPE, status: "learning" } as const;
+  // 列表用 difficulty.toFixed(1) 后判断 >= 7.5，对应原值 >= 7.45。
+  const leechWhere: Prisma.UserWordProgressWhereInput = {
+    ...globalLearning,
+    OR: [{ difficulty: { gte: 7.45 }, reps: { gte: 1 } }, { lapses: { gte: 2 } }],
+  };
+  const [settings, bookId, leechCount] = await Promise.all([
+    getSettings(userId),
+    // 空串随打分请求传回，避免 null 回退到当前词库的独立进度。
+    leech ? GLOBAL_SCOPE : getCurrentWordbookId(userId),
+    prisma.userWordProgress.count({ where: leechWhere }),
+  ]);
   // 队列、到期复习、今日统计都只看当前词库的进度作用域：开了独立进度的词库不会把全局进度里到期的词混进来
   const scope = await scopeOfBook(userId, bookId);
   // 今天 = study_date 等于客户端本地日期；用服务器 UTC 时刻切会让时区不同的用户错开一天（审计 F035）
   const studyDate = toDate(today)!;
   const activeBookIds = settings.activeBookIds?.length ? settings.activeBookIds : (bookId ? [bookId] : []);
-  const memberWhere = activeBookIds.length
+  const memberWhere = !leech && activeBookIds.length
     ? Prisma.validator<Prisma.WordbookWordWhereInput>()({ wordbookId: { in: activeBookIds }, word: { progress: { none: { userId, scope, status: { in: ["learning", "mastered", "removed"] } } } } })
     : null;
 
@@ -626,19 +638,26 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   // 复习：到期 learning 词，按 due 升序，受每日复习上限；今天刚学过/打过分的词最早明天再复习，不在当天立刻重现
   const skipReviewToday = Array.from(new Set([...doneToday, ...startedToday]));
   const dueWhere = Prisma.validator<Prisma.UserWordProgressWhereInput>()({ userId, scope, status: "learning", dueDate: { lte: toDate(today)! }, wordId: { notIn: skipReviewToday } });
+  const reviewGroup = settings.reviewGroupSize || 20;
+  const reviewLimit = leech ? reviewGroup : settings.reviewLimit;
+  const leechCandidates = leechCount ? leechWhere : { ...globalLearning, difficulty: { gte: 7 } };
+  const reviewWhere = leech ? leechCandidates : dueWhere;
   const [dueReviewsRaw, reviewCountRaw, reviewTotalRaw] = await Promise.all([
     opts.statsOnly
       ? Promise.resolve([])
       : prisma.userWordProgress.findMany({
-          where: dueWhere,
-          orderBy: { dueDate: "asc" }, take: settings.reviewLimit, include: { word: { include: AI_CARD_SELECT } },
+          where: reviewWhere,
+          orderBy: leech
+            ? [{ lapses: "desc" }, { difficulty: { sort: "desc", nulls: "last" } }, { wordId: "asc" }]
+            : { dueDate: "asc" },
+          take: reviewLimit, include: { word: { include: AI_CARD_SELECT } },
         }),
-    opts.statsOnly ? prisma.userWordProgress.count({ where: dueWhere }) : Promise.resolve(0),
-    opts.statsOnly ? Promise.resolve(0) : prisma.userWordProgress.count({ where: { userId, scope, status: "learning", dueDate: { lte: toDate(today)! } } }),
+    opts.statsOnly ? prisma.userWordProgress.count({ where: reviewWhere }) : Promise.resolve(0),
+    opts.statsOnly || leech ? Promise.resolve(0) : prisma.userWordProgress.count({ where: { userId, scope, status: "learning", dueDate: { lte: toDate(today)! } } }),
   ]);
   // 复习队列按当前 FSRS 保持率 R(t) 从低到高排序（最接近遗忘的词优先抢救）
   const rOf = (row: (typeof dueReviewsRaw)[number]) => retrievability(toProgressState(row), {}, today) ?? 0;
-  let reviewsRaw = [...dueReviewsRaw].sort((a, b) => rOf(a) - rOf(b));
+  let reviewsRaw = leech ? dueReviewsRaw : [...dueReviewsRaw].sort((a, b) => rOf(a) - rOf(b));
   // 自由巩固模式（?mode=review&free=1）：今日到期词清零后，按当前保持率 R(t) 从低到高捞取未到期在学词，随时想背多少就背多少
   if (!opts.statsOnly && opts.mode === "review" && opts.free && reviewsRaw.length === 0) {
     const freeCandidates = await prisma.userWordProgress.findMany({
@@ -651,7 +670,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
       .sort((a, b) => rOf(a) - rOf(b))
       .slice(0, settings.reviewGroupSize || 20);
   }
-  const reviewCount = opts.statsOnly ? Math.min(settings.reviewLimit, reviewCountRaw) : reviewsRaw.length;
+  const reviewCount = opts.statsOnly ? Math.min(reviewLimit, reviewCountRaw) : reviewsRaw.length;
   const reviewDeferred = opts.statsOnly ? 0 : Math.max(0, reviewTotalRaw - reviewCount);
 
   // 新词：当前词库中无 progress 的词（或 status=new，如重新记后），按 sort_order / 随机，补足配额
@@ -659,8 +678,7 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   let newRemaining = 0;
   let newCount = 0;
   const learnGroup = settings.learnGroupSize || 10;
-  const reviewGroup = settings.reviewGroupSize || 20;
-  let groupGoal = learnGroup;
+  let groupGoal = leech ? Math.min(reviewGroup, reviewsRaw.length) : learnGroup;
   if (activeBookIds.length && memberWhere) {
     newRemaining = remainRows.length;
     const effectiveLearnGoal = smartGroupGoal(newRemaining, learnGroup);
@@ -735,8 +753,8 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   }
 
   const mode = opts.mode ?? "all";
-  let effectivePoolSize = opts.groupSize ?? 0;
-  if (!opts.statsOnly) {
+  let effectivePoolSize = leech ? 0 : opts.groupSize ?? 0;
+  if (!opts.statsOnly && !leech) {
     if (mode === "review") {
       groupGoal = opts.free ? Math.min(reviewCount, reviewGroup) : smartGroupGoal(reviewCount, reviewGroup);
       effectivePoolSize = groupGoal;
@@ -773,12 +791,12 @@ export async function buildTodayQueue(userId: string, today: string, opts: { ext
   return {
     items,
     groupGoal,
-    completedIds: Array.from(doneToday),
+    completedIds: leech ? [] : Array.from(doneToday),
     // 完整的当日可复习 ID 用于恢复旧组时剔除过期词、保留尚未完成的练习。
-    ...(mode === "review" && !opts.statsOnly ? { reviewIds: reviewsRaw.map((r) => r.wordId) } : {}),
-    stats: { newCount, reviewCount, doneToday: doneStudying.size, reviewDeferred, newRemaining, startedToday: startedToday.size },
+    ...((mode === "review" || leech) && !opts.statsOnly ? { reviewIds: reviewsRaw.map((r) => r.wordId) } : {}),
+    stats: { newCount, reviewCount, leechCount, doneToday: doneStudying.size, reviewDeferred, newRemaining, startedToday: startedToday.size },
     settings,
-    hasBook: !!bookId,
+    hasBook: leech || !!bookId,
     // 打分时原样传回：离线补交时当前词库可能已经换了，打分要落在队列拉出来时的那本上
     bookId,
   };

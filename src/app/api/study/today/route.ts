@@ -6,7 +6,7 @@ export const GET = withUser(async (req, _ctx, user) => {
   const sp = new URL(req.url).searchParams;
   const today = resolveToday(sp.get("date"));
   const rawMode = sp.get("mode");
-  const mode = rawMode === "learn" || rawMode === "review" ? rawMode : "all";
+  const mode = rawMode === "learn" || rawMode === "review" || rawMode === "leech" ? rawMode : "all";
   const free = sp.get("free") === "1";
   const statsOnly = sp.get("statsOnly") === "1";
   if (statsOnly) {

@@ -304,6 +304,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
 
               <div className="books-panel">
                 <div className="mywords-toolbar">
+                  {myWords?.some(w => w.isLeech) && <Link href="/study?mode=leech" className="book-toggle">专攻顽固词</Link>}
                   <button type="button" className="book-toggle" disabled={!filteredMyWords.length} onClick={() => setExportSelectMode(true)}>
                     <IconDownload /> 导出
                   </button>

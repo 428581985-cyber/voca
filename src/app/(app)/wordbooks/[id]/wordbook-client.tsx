@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import Pie from "@/components/Pie";
 import { IconArrowUp, IconChevron, IconDownload, IconSearch, IconSpeaker } from "@/components/Icons";
+import QuickFilterModal from "@/components/QuickFilterModal";
 import ExportModal from "@/components/ExportModal";
 import type { ExportWordItem } from "@/lib/client/word-export";
 import { useToast } from "@/components/Toast";
@@ -106,6 +107,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [qfOpen, setQfOpen] = useState(false);
   const [exportData, setExportData] = useState<{ title: string; words: ExportWordItem[] } | null>(null);
   function openExport() {
     if (!selectMode) {
@@ -342,6 +344,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
                 <h2>{book.name}</h2>
               </div>
               <div className="wb-head-ops">
+                <button type="button" className="book-toggle" disabled={(data?.counts.new ?? Math.max(0, book.wordCount - book.learned)) <= 0} onClick={() => setQfOpen(true)}>极速筛熟词</button>
                 <button type="button" className="book-toggle" disabled={!rows.length} onClick={() => openExport()}>
                   <IconDownload /> 导出
                 </button>
@@ -409,6 +412,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
           </div>
         )}
       </main>
+      {book && <QuickFilterModal open={qfOpen} onClose={() => setQfOpen(false)} bookId={id} bookName={book.name} onMastered={() => { loadBook(); loadList(); invalidateSwr("home:today", me?.id); invalidateSwr("wordbooks:list", me?.id); }} />}
       <ExportModal open={exportData !== null} onClose={() => setExportData(null)} title={exportData?.title ?? ""} words={exportData?.words ?? []} />
     </AppShell>
   );

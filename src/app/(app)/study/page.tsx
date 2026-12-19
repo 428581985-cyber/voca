@@ -134,7 +134,8 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
  * - 复习词：S < 4 天看词例句回忆 → 4 ≤ S < 15 天盲听 → S ≥ 15 天听音默写
  * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆
  */
-function taskOf(item: Item): TaskType {
+function taskOf(item: Item, leech = false): TaskType {
+  if (leech) return (item.progress?.stability ?? 0) >= 15 ? "spell" : "blind";
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
     return reviewTask(item.progress?.stability);
@@ -152,7 +153,7 @@ function StudySession() {
   const extra = params.get("extra") === "1";
   const free = params.get("free") === "1";
   const modeParam = params.get("mode");
-  const mode = modeParam === "learn" || modeParam === "review" ? modeParam : "all";
+  const mode = modeParam === "learn" || modeParam === "review" || modeParam === "leech" ? modeParam : "all";
   const userId = useUser()?.id;
   const sk = sessionKeyOf(free ? "free_" + mode : mode, extra, userId);
   return <Study key={sk} {...{ sk, userId, mode, extra, free }} />;
@@ -161,7 +162,7 @@ function StudySession() {
 function Study({ sk, userId, mode, extra, free }: {
   sk: string;
   userId?: string;
-  mode: "all" | "learn" | "review";
+  mode: "all" | "learn" | "review" | "leech";
   extra: boolean;
   free: boolean;
 }) {
@@ -336,7 +337,7 @@ function Study({ sk, userId, mode, extra, free }: {
       if (!r.items.length) { setStatus("empty"); return; }
       let carryItems: Item[] = [];
       let carryMap: Record<string, { stage: number; lapsed?: boolean }> = {};
-      if (mode !== "review") {
+      if (mode !== "review" && mode !== "leech") {
         let localCarryItems: Item[] = [];
         let localCarryAt = 0;
         try {
@@ -419,11 +420,11 @@ function Study({ sk, userId, mode, extra, free }: {
       if (cancelled) return;
       const [cloudSync, initialQueue] = await Promise.all([
         api<SyncResp>("/api/study/session").catch(() => null),
-        mode === "review" && (resumedLocal || pending) ? api<TodayResp>(url).catch(() => null) : queue,
+        (mode === "review" || mode === "leech") && (resumedLocal || pending) ? api<TodayResp>(url).catch(() => null) : queue,
       ]);
       if (cancelled || completedRef.current || pendingSummaryRef.current) return;
       previewAllowed = false;
-      const reviewQueue = mode === "review" ? initialQueue : null;
+      const reviewQueue = (mode === "review" || mode === "leech") ? initialQueue : null;
       const legacyKey = `voca_active_group_${mode}_${extra ? "extra" : "std"}`;
       const cloudSnap = cloudSync?.sessions?.[sk] ?? (free ? null : cloudSync?.sessions?.[legacyKey]) ?? null;
       const cloudClearedAt = Number(cloudSync?.clearedAt?.[sk] ?? 0);
@@ -464,7 +465,7 @@ function Study({ sk, userId, mode, extra, free }: {
           }
         }
       }
-      if (displayed && !resumedLocal && !pending && (mode === "review" || !cloudSync?.carry?.items?.length)) return;
+      if (displayed && !resumedLocal && !pending && ((mode === "review" || mode === "leech") || !cloudSync?.carry?.items?.length)) return;
       if (resumedLocal && cloudClearedAt >= localAt) {
         try {
           localStorage.setItem(`${sk}:clearedAt`, String(cloudClearedAt));
@@ -475,7 +476,7 @@ function Study({ sk, userId, mode, extra, free }: {
         setPool([]);
         setCurId(null);
       }
-      const r = pending && mode !== "review" ? await api<TodayResp>(url) : initialQueue ?? await takeStudyQueue<TodayResp>(url);
+      const r = pending && (mode !== "review" && mode !== "leech") ? await api<TodayResp>(url) : initialQueue ?? await takeStudyQueue<TodayResp>(url);
       if (canSwitch()) startGroup(r, cloudSync);
     })().catch((e) => {
       if (!cancelled && !displayed) { setStatus("error"); toast((e as Error).message); }
@@ -504,7 +505,7 @@ function Study({ sk, userId, mode, extra, free }: {
 
   // 流式后台补词：学习模式下若未见缓冲词降到 ≤ 5 个，静默拉取下一批新词线性追加，避免背到末尾只剩一两个词打转或标熟导致总数缩水
   useEffect(() => {
-    if (status !== "ready" || mode === "review" || done >= total || refillingRef.current || exhaustedRef.current) return;
+    if (status !== "ready" || (mode === "review" || mode === "leech") || done >= total || refillingRef.current || exhaustedRef.current) return;
     const unseenCount = pool.filter((x) => !x.active && !x.graduated && !x.mastered).length;
     if (unseenCount > 5) return;
     refillingRef.current = true;
@@ -618,12 +619,12 @@ function Study({ sk, userId, mode, extra, free }: {
   // 正面出现时「听音辨义」和「盲听复习」自动发音；看词选义和普通回忆页不点击不自动读
   useEffect(() => {
     if (screen !== "front" || !cur || meLoading || inGroupSpell) return;
-    const t = taskOf(cur);
+    const t = taskOf(cur, mode === "leech");
     if (t === "listen" || t === "blind") {
       speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cur?.wordId, cur?.stage, step, screen, meLoading, inGroupSpell]);
+  }, [cur?.wordId, cur?.stage, step, screen, meLoading, inGroupSpell, mode]);
 
   type RateResponse = { nextInterval?: number; progress: ProgressState; labels: Detail["labels"] };
   const sendRate = useCallback((body: object): Promise<RateResponse | null> => {
@@ -750,7 +751,7 @@ function Study({ sk, userId, mode, extra, free }: {
   const ratingBase = cur ? progressCache.current.get(cur.wordId) ?? cur.progress ?? detail?.progress ?? NEW_PROGRESS : NEW_PROGRESS;
   const ratingWordId = cur?.wordId;
   const ratingLapsed = !!cur?.lapsed || answerOutcome === "fail";
-  const ratingEasy = !!cur && !inGroupSpell && taskOf(cur) === "spell" && answerOutcome === "pass";
+  const ratingEasy = !!cur && !inGroupSpell && taskOf(cur, mode === "leech") === "spell" && answerOutcome === "pass";
   const ratingKey = cur ? `${cur.wordId}:${answerOutcome}:${ratingLapsed}:${ratingEasy}:${ratingBase.reps}:${ratingBase.difficulty}` : "";
   const answerDifficulty = screen === "answer" && cur && answerOutcome !== "master"
     ? difficultyPreview?.key === ratingKey ? difficultyPreview.value : applyRating(ratingBase, "know", localToday(), { lapsed: ratingLapsed, easy: ratingEasy }).progress.difficulty
@@ -775,7 +776,7 @@ function Study({ sk, userId, mode, extra, free }: {
     setTotal(finalGoal);
     try {
       const now = Date.now();
-      const carryItems = mode === "review"
+      const carryItems = (mode === "review" || mode === "leech")
         ? []
         : finalPool.filter((it) => it.active && !it.graduated && !it.mastered && it.stage > 0);
       localStorage.removeItem(sk);
@@ -788,7 +789,7 @@ function Study({ sk, userId, mode, extra, free }: {
           key: sk,
           clear: true,
           clearedAt: now,
-          carry: mode === "review" ? undefined : { items: carryItems, updatedAt: now },
+          carry: (mode === "review" || mode === "leech") ? undefined : { items: carryItems, updatedAt: now },
         }),
         keepalive: true,
       }).catch(() => {});
@@ -802,7 +803,7 @@ function Study({ sk, userId, mode, extra, free }: {
       const remainingReview = available?.reviewIds
         ? available.reviewIds.filter((id) => !finished.has(id)).length
         : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
-      const hasMore = mode === "review" ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
+      const hasMore = (mode === "review" || mode === "leech") ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
       sessionStorage.setItem("voca_last_summary", JSON.stringify({
         items: sortedItems,
         totalDone: finalDone,
@@ -832,7 +833,7 @@ function Study({ sk, userId, mode, extra, free }: {
     const remainingCount = nextPool.filter((x) => !x.graduated && !x.mastered).length;
     if (nextDone >= nextGoal || remainingCount === 0) {
       // 新词模式开启「新词学完追加默写」时，先对本组刚毕业的新词集中走一轮拼写巩固，再进小结页
-      if (mode !== "review" && settings.spellAfterLearn) {
+      if ((mode !== "review" && mode !== "leech") && settings.spellAfterLearn) {
         const toSpell = nextPool.filter((x) => x.graduated && !x.mastered);
         if (toSpell.length > 0) {
           // 主组 10 词已全部毕业，立刻清掉上一组 9/10 断点快照，防止跳过或中途退出后下一组从第 9 个复活
@@ -1176,10 +1177,10 @@ function Study({ sk, userId, mode, extra, free }: {
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
   if (status === "nobook") return <main className="study-wrap center" style={{ padding: 40 }}><p>还没有选择词库</p><Link className="btn btn-primary" href="/wordbooks">去选择词库</Link></main>;
-  if (status === "empty") return <main className="study-wrap center" style={{ padding: 40 }}><p>{mode === "review" ? "今天没有待复习的词了" : "今天没有待学的词了"}</p><Link className="btn btn-primary" href="/home">返回首页</Link></main>;
+  if (status === "empty") return <main className="study-wrap center" style={{ padding: 40 }}><p>{(mode === "review" || mode === "leech") ? "今天没有待复习的词了" : "今天没有待学的词了"}</p><Link className="btn btn-primary" href="/home">返回首页</Link></main>;
   if (!cur) return null;
 
-  const task = inGroupSpell ? "spell" : taskOf(cur);
+  const task = inGroupSpell ? "spell" : taskOf(cur, mode === "leech");
   // 答案页绿点展示：首次复习答对或整组拼写通过直接给绿勾（review-pass）；其余按 4 轮进度展示
   const isFreshReviewPass = (inGroupSpell || (cur.kind === "review" && !cur.lapsed)) && answerOutcome === "pass";
   const answerDots = answerOutcome === "fail"

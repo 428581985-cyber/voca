@@ -18,6 +18,7 @@ import { wordKind } from "@/lib/words";
 import { categorySummary, type WordCategory } from "@/lib/categories";
 import { lockedLabels } from "@/lib/locked";
 import Modal from "./Modal";
+import RootFamilyModal from "./RootFamilyModal";
 import CollectModal, { type CollectTarget } from "./CollectModal";
 import { IconBookmark, IconChevron, IconEdit, IconSpeaker, IconFlag, IconSparkle } from "./Icons";
 import { useToast } from "./Toast";
@@ -75,6 +76,13 @@ function splitSyllables(word: string): string[] {
 
 export default function WordDetail({ detail, settings, onNoteChange, onReload, studyMode = false, exFromTop = null, dots, dotState = "normal", autoPlayingEx = false, fromListen = false }: { detail: Detail; settings: UserSettings; onNoteChange?: (note: string | null) => void; onReload?: () => Promise<unknown> | void; studyMode?: boolean; exFromTop?: number | null; dots?: number; dotState?: "normal" | "fail" | "master" | "review-pass" | "none"; autoPlayingEx?: boolean; fromListen?: boolean }) {
   const { toast } = useToast();
+  const [rootFamily, setRootFamily] = useState<{ root: string; meaning: string } | null>(null);
+  const openRootFamily = (part: string, meaning: string) => {
+    const root = part.replace(/^[-\s]+|[-\s]+$/g, "");
+    if (root.length >= 2) setRootFamily({ root, meaning });
+  };
+  useEffect(() => { setRootFamily(null); }, [detail.spelling]);
+  const rootFamilyModal = <RootFamilyModal root={rootFamily?.root ?? null} fallbackMeaning={rootFamily?.meaning} currentSpelling={detail.spelling} onClose={() => setRootFamily(null)} />;
   const v = detail.view;
   const accent = settings.accent;
   const vk = voiceKeyOf(accent, settings.voice);
@@ -620,7 +628,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                                       <span className="bubei-formula-item" key={i}>
                                         {i > 0 && <span className="bubei-formula-plus">+</span>}
                                         <span className="bubei-formula-chip">
-                                          <b>{pt.part}</b>
+                                          <button type="button" className="root-chip-btn" title="点击查看同根词家族" style={{ font: "inherit", fontWeight: "bold", color: "inherit", background: "none", border: 0, padding: 0, cursor: "pointer" }} onClick={() => openRootFamily(pt.part, pt.meaning)}>{pt.part}</button>
                                           <small>{pt.meaning}</small>
                                         </span>
                                       </span>
@@ -675,6 +683,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
         <WordPeek word={peek} anchorRect={peekRect} book={detail.bookId} accent={accent} voice={settings.voice} onClose={closePeek} onCollect={collectPeek} autoSpeak={true} />
         <CollectModal target={collectFor} onClose={closeCollect} />
+        {rootFamilyModal}
       </PickCtx.Provider>
     );
   }
@@ -835,7 +844,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                         <span className="bubei-formula-item" key={i}>
                           {i > 0 && <span className="bubei-formula-plus">+</span>}
                           <span className="bubei-formula-chip">
-                            <b>{pt.part}</b>
+                            <button type="button" className="root-chip-btn" title="点击查看同根词家族" style={{ font: "inherit", fontWeight: "bold", color: "inherit", background: "none", border: 0, padding: 0, cursor: "pointer" }} onClick={() => openRootFamily(pt.part, pt.meaning)}>{pt.part}</button>
                             <small>{pt.meaning}</small>
                           </span>
                         </span>
@@ -875,6 +884,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
       <WordPeek word={peek} anchorRect={peekRect} book={detail.bookId} accent={accent} voice={settings.voice} onClose={closePeek} onCollect={collectPeek} autoSpeak={true} />
       <CollectModal target={collectFor} onClose={closeCollect} />
+      {rootFamilyModal}
     </PickCtx.Provider>
   );
 }

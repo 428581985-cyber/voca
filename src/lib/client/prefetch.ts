@@ -8,7 +8,7 @@ const TTL_MS = 60_000;
 const queueCache = new Map<string, CacheEntry<unknown>>();
 let myWordsCache: CacheEntry<unknown> | null = null;
 
-export function studyQueueUrl(mode: "all" | "learn" | "review", extra = false, free = false): string {
+export function studyQueueUrl(mode: "all" | "learn" | "review" | "leech", extra = false, free = false): string {
   const url = extra
     ? `/api/study/extra?date=${localToday()}`
     : `/api/study/today?date=${localToday()}${mode !== "all" ? `&mode=${mode}` : ""}`;
@@ -35,7 +35,7 @@ export function prefetchStats(userId?: string): void {
 }
 
 /** 鼠标悬停 Learn/Review 时提前预拉学习队列，点进去 0ms 秒开 */
-export function prefetchStudyQueue(mode: "all" | "learn" | "review", extra = false, free = false): void {
+export function prefetchStudyQueue(mode: "all" | "learn" | "review" | "leech", extra = false, free = false): void {
   const url = studyQueueUrl(mode, extra, free);
   const hit = queueCache.get(url);
   if (hit && Date.now() - hit.ts < TTL_MS && (hit.data || hit.inflight)) return;
