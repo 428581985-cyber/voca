@@ -26,11 +26,13 @@
 }
 .exp-preview-bar b{ color:var(--text); font-weight:600 }
 .exp-pdf-frame{
-  width:100%; height:360px; border:0; border-radius:8px; background:#fff; display:block;
+  width:100%; height:400px; border:0; border-radius:8px; background:#fff; display:block;
+  box-shadow:0 4px 16px rgba(0,0,0,.35);
 }
 .exp-png-img{
-  width:100%; max-height:360px; object-fit:contain; object-position:top center;
+  width:100%; max-height:400px; object-fit:contain; object-position:top center;
   border-radius:8px; display:block; background:rgba(0,0,0,.22);
+  box-shadow:0 4px 16px rgba(0,0,0,.35);
 }
 .exp-csv-wrap{
   width:100%; max-height:360px; overflow:auto; border-radius:8px;
@@ -53,8 +55,8 @@
 }
 @media (max-width:767px){
   .exp-body{ grid-template-columns:1fr; padding:14px 16px 0; gap:14px }
-  .exp-pdf-frame{ height:260px }
-  .exp-png-img{ max-height:260px }
+  .exp-pdf-frame{ height:280px }
+  .exp-png-img{ max-height:280px }
 }
 
 /* ---------- 头部：标题 + 词数徽标 ---------- */
@@ -68,8 +70,9 @@
 .exp-section:last-of-type{ padding-bottom:4px }
 .exp-lbl{ margin:0 0 8px; font-size:12px; font-weight:600; letter-spacing:.5px; color:var(--muted) }
 
-/* ---------- 2x2 格式选择卡 ---------- */
+/* ---------- 格式选择卡（2 列 / 3 列并排） ---------- */
 .exp-formats{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.exp-formats.cols-3{ grid-template-columns:repeat(3,minmax(0,1fr)) }
 .exp-fmt{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-height:64px; padding:12px 14px; border:1px solid var(--border); border-radius:14px; background:var(--card); color:var(--text); font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:border-color .16s ease, background .16s ease, transform .12s ease }
 .exp-fmt:hover{ border-color:var(--border-strong); background:var(--card-hover) }
 .exp-fmt:active{ transform:scale(.985) }
@@ -85,6 +88,10 @@
 :root[data-bg="paper"] .exp-fmt.on{ border-color:rgba(5,150,105,.45); background:rgba(5,150,105,.1) }
 :root[data-bg="paper"] .exp-fmt.on .exp-fmt-name{ color:#047857 }
 :root[data-bg="paper"] .exp-fmt.on .exp-fmt-desc{ color:#475569 }
+/* 3 列并排时卡片更窄：收紧内边距与字号，避免描述换行溢出 */
+.exp-formats.cols-3 .exp-fmt{ padding:10px 12px; border-radius:12px; min-height:60px }
+.exp-formats.cols-3 .exp-fmt .exp-fmt-name{ font-size:13.5px }
+.exp-formats.cols-3 .exp-fmt .exp-fmt-desc{ font-size:11.5px; line-height:1.4; display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 
 /* ---------- 胶囊切换（模板 / 配色） ---------- */
 .exp-pills{ display:flex; flex-wrap:wrap; gap:8px }
