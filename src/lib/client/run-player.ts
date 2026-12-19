@@ -4,17 +4,21 @@
  *
  * 熄屏后浏览器只保留「用户点击启动过、正在播放的 <audio>」——Web Speech、Web Audio、定时器、处于暂停的元素都活不过锁屏。
  * 所以开跑前把今天所有片段下载进内存，按 lib/run-plan 拼成一整段 Blob（词间间隔是拼进去的静音帧），
- * 一个 <audio loop> 从头播到尾、循环；播放中零次换 src、零个定时器、零次网络请求。
+ * 一个 <audio loop> 从头播到尾、循环；无需定时器串联片段。
  * 锁屏 / 通知栏 / 耳机的控制走 MediaSession；timeupdate 对照 cue 表更新当前词与锁屏文字。
  */
 import { useSyncExternalStore } from "react";
-import { audioUrl, setExclusivePlayer, stopSpeaking, type VoiceKey } from "./speech";
-import { buildRunPlan, clampExamples, cueIndexAt, frameCount, FRAME_BYTES, isRunClip, SILENCE_FRAME, type RunClipKind, type RunCue, type RunEcho, type RunPlanOptions } from "@/lib/run-plan";
+import { playbackText } from "@/lib/tts/text";
+import { setExclusivePlayer, stopSpeaking, type VoiceKey } from "./speech";
+import { buildRunPlan, clampExamples, cueIndexAt, FRAME_BYTES, FRAME_SECONDS, type RunClipKind, type RunCue, type RunEcho, type RunPlanOptions } from "@/lib/run-plan";
 
-export type RunWord = { wordId: string; spelling: string; display: string | null; kind: "review" | "new" | "done"; phonetic: { us: string; uk: string } | null; def: string | null; pos: string; examples: Array<{ en: string; zh: string }> };
+export type RunWord = { studyScope?: string; wordId: string; spelling: string; display: string | null; kind: "review" | "new" | "done"; phonetic: { us: string; uk: string } | null; def: string | null; pos: string; examples: Array<{ en: string; zh: string }> };
 export type RunOptions = RunPlanOptions & { speed: number };
 export type RunStatus = "idle" | "preparing" | "ready" | "playing" | "paused" | "error";
+export type SleepTimerMode = "off" | "10m" | "20m" | "30m" | "round";
 export type RunState = {
+  sleepMode: SleepTimerMode;
+  sleepRemainingSec: number | null;
   status: RunStatus;
   words: RunWord[];
   /** 当前词在 words 里的下标；还没开始时是第一个会播的词 */
@@ -37,7 +41,7 @@ export type RunState = {
   error: string;
 };
 
-const INITIAL: RunState = { status: "idle", words: [], index: -1, pos: 0, playable: 0, progress: { done: 0, total: 0 }, skipped: 0, duration: 0, dropped: [], echo: null, bookId: null, error: "" };
+const INITIAL: RunState = { sleepMode: "off", sleepRemainingSec: null, status: "idle", words: [], index: -1, pos: 0, playable: 0, progress: { done: 0, total: 0 }, skipped: 0, duration: 0, dropped: [], echo: null, bookId: null, error: "" };
 let state: RunState = INITIAL;
 const listeners = new Set<() => void>();
 function set(patch: Partial<RunState>) { state = { ...state, ...patch }; listeners.forEach((l) => l()); }
@@ -52,7 +56,7 @@ let cues: RunCue[] = [];
 type ClipUrls = { word?: string; definition?: string; examples: Array<{ en?: string; zh?: string }> };
 let clipUrls: ClipUrls[] = [];
 /** 已下载且格式合格的片段，保留到 stop()；改设置只重新拼接，要用到还没下载的段（多开一条例句、加上译文）才补下载 */
-let clips = new Map<string, ArrayBuffer>();
+let clips = new Map<string, Blob>();
 /** 试过拿不到的片段（没有音频、格式不对），改设置时不再反复去要 */
 let unavailable = new Set<string>();
 /** 这次不再播的词（加进度 / 已掌握）与安排了重放的词：重拼时交给 buildRunPlan */
@@ -108,28 +112,95 @@ async function pool<T>(items: T[], n: number, fn: (t: T) => Promise<void>) {
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
 }
 
-const silenceCache = new Map<number, ArrayBuffer>();
-function silence(frames: number): ArrayBuffer {
+// 有道和 Edge 的 MP3 帧格式不同。统一为单声道 PCM，按计划的 24ms 时间单位补齐。
+// 用 Blob 复用各段，重播与重拼无需复制整轮的 PCM。
+const SAMPLE_RATE = 16000;
+const FRAME_SAMPLES = SAMPLE_RATE * FRAME_SECONDS;
+const PCM_FRAME_BYTES = FRAME_SAMPLES * 2;
+let decoder: OfflineAudioContext | undefined;
+async function decodeClip(data: ArrayBuffer): Promise<Blob | null> {
+  try {
+    decoder ??= new OfflineAudioContext(1, 1, SAMPLE_RATE);
+    const audio = await decoder.decodeAudioData(data);
+    if (!audio.length) return null;
+    const pcm = new Int16Array(Math.ceil(audio.length / FRAME_SAMPLES) * FRAME_SAMPLES);
+    const channel = audio.getChannelData(0);
+    for (let i = 0; i < channel.length; i++) pcm[i] = Math.round(Math.max(-1, Math.min(1, channel[i])) * 32767);
+    return new Blob([pcm]);
+  } catch { return null; }
+}
+
+function wave(parts: Blob[]) {
+  const bytes = parts.reduce((sum, part) => sum + part.size, 0);
+  const header = new DataView(new ArrayBuffer(44));
+  const tag = (offset: number, name: string) => {
+    for (let i = 0; i < name.length; i++) header.setUint8(offset + i, name.charCodeAt(i));
+  };
+  tag(0, "RIFF");
+  header.setUint32(4, bytes + 36, true);
+  tag(8, "WAVEfmt ");
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true); // PCM
+  header.setUint16(22, 1, true);
+  header.setUint32(24, SAMPLE_RATE, true);
+  header.setUint32(28, SAMPLE_RATE * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  tag(36, "data");
+  header.setUint32(40, bytes, true);
+  return new Blob([header.buffer, ...parts], { type: "audio/wav" });
+}
+
+const silenceCache = new Map<number, Blob>();
+function silence(frames: number) {
   let b = silenceCache.get(frames);
   if (!b) {
-    const u = new Uint8Array(frames * FRAME_BYTES);
-    for (let i = 0; i < frames; i++) u.set(SILENCE_FRAME, i * FRAME_BYTES);
-    b = u.buffer;
+    b = new Blob([new ArrayBuffer(frames * PCM_FRAME_BYTES)]);
     silenceCache.set(frames, b);
   }
   return b;
 }
 
+let timer: ReturnType<typeof setInterval> | undefined;
+let deadline = 0;
+function tickSleep() {
+  if (!deadline) return;
+  const seconds = Math.ceil((deadline - Date.now()) / 1000);
+  if (seconds <= 0) {
+    pause();
+    setSleepTimer("off");
+  } else if (seconds !== state.sleepRemainingSec) set({ sleepRemainingSec: seconds });
+}
+
+export function setSleepTimer(mode: SleepTimerMode): void {
+  clearInterval(timer);
+  const seconds = mode === "off" || mode === "round" ? null : parseInt(mode, 10) * 60;
+  deadline = seconds ? Date.now() + seconds * 1000 : 0;
+  if (seconds) timer = setInterval(tickSleep, 1000);
+  if (audio) audio.loop = mode !== "round";
+  set({ sleepMode: mode, sleepRemainingSec: seconds });
+}
+
 const active = () => cues.length > 0 && state.status !== "idle" && state.status !== "preparing";
 /** 当前词变了：下标与「第几个」一起更新 */
-const cursorOf = (word: number) => ({ index: word, pos: cues.findIndex((c) => c.word === word) + 1 });
+const cursorOf = (word: number) => ({
+  index: word, pos: cues.findIndex(c => c.word === word) + 1,
+  bookId: state.words[word]?.studyScope ?? state.bookId,
+});
 
 function ensureAudio(): HTMLAudioElement {
   if (audio) return audio;
   const a = new Audio();
   a.preload = "auto";
-  a.loop = true;
+  a.loop = state.sleepMode !== "round";
+  a.addEventListener("ended", () => {
+    if (state.sleepMode !== "round" || !a.ended || !active()) return;
+    pause();
+    setSleepTimer("off");
+    seekToCue(0);
+  });
   a.addEventListener("timeupdate", () => {
+    tickSleep();
     // 换 src 时元素会先把位置归零并发一次 timeupdate，这时的 0 秒不是真位置，别把当前词闪成第一个
     if (!cues.length || rebuilding) return;
     const t = a.currentTime;
@@ -156,10 +227,13 @@ function updateMetadata() {
   const w = state.words[state.index];
   if (!w) { navigator.mediaSession.metadata = null; return; }
   navigator.mediaSession.metadata = new MediaMetadata({
-    title: w.display ?? w.spelling,
-    artist: w.def ? (w.pos ? `${w.pos} ${w.def}` : w.def) : w.phonetic?.us ?? "",
-    album: `AI加词 · 跑步模式 ${state.pos} / ${state.playable}`,
-    artwork: [{ src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" }],
+    title: [w.display || w.spelling, w.phonetic?.us || w.phonetic?.uk].filter(Boolean).join(" "),
+    artist: w.def?.split(/[；;]/)[0].trim() ?? "",
+    album: `Voca 随身听 · ${state.pos}/${state.playable}`,
+    artwork: [
+      { src: "/icons/icon-192.png?v=3", sizes: "192x192", type: "image/png" },
+      { src: "/icons/icon-512.png?v=3", sizes: "512x512", type: "image/png" },
+    ],
   });
 }
 
@@ -177,8 +251,11 @@ function clearMediaSession() {
   setPlaybackState("none");
 }
 
-const sizeOf = (u: string | undefined) => (u ? clips.get(u)?.byteLength : undefined);
-/** 片段 URL → 一个词各段的字节数（拼接计划只看有没有、多大） */
+// buildRunPlan 接收等时长的固定码率 MP3 字节数。
+function sizeOf(url?: string) {
+  const clip = url && clips.get(url);
+  return clip ? clip.size / PCM_FRAME_BYTES * FRAME_BYTES : undefined;
+}
 const sizesOf = (u: ClipUrls) => ({ clips: { word: sizeOf(u.word), definition: sizeOf(u.definition) }, examples: u.examples.map((e) => ({ en: sizeOf(e.en), zh: sizeOf(e.zh) })) });
 /** 拼接计划里某一段对应的 URL */
 const urlOf = (u: ClipUrls, kind: RunClipKind, n: number) => kind === "word" ? u.word : kind === "definition" ? u.definition : kind === "sentence" ? u.examples[n]?.en : u.examples[n]?.zh;
@@ -202,9 +279,11 @@ async function download(urls: string[], signal: AbortSignal, isCurrent: () => bo
   set({ progress: { done: 0, total: urls.length } });
   let done = 0;
   await pool(urls, DOWNLOAD_CONCURRENCY, async (u) => {
-    const b = await fetchClip(u, signal);
     if (!isCurrent()) return;
-    if (b && isRunClip(new Uint8Array(b))) clips.set(u, b); else unavailable.add(u);
+    const b = await fetchClip(u, signal);
+    const clip = b && isCurrent() ? await decodeClip(b) : null;
+    if (!isCurrent()) return;
+    if (clip) clips.set(u, clip); else unavailable.add(u);
     set({ progress: { done: ++done, total: urls.length } });
   });
   return isCurrent();
@@ -219,26 +298,23 @@ async function download(urls: string[], signal: AbortSignal, isCurrent: () => bo
 function build(atWord: number, resume: boolean, at: { offset?: number; fromEnd?: number } = {}) {
   const plan = buildRunPlan(clipUrls.map(sizesOf), options, { omit: dropped, echo });
   cues = plan.cues;
-  const parts: ArrayBuffer[] = plan.parts.map((p) => {
-    if (p.type === "silence") return silence(p.frames);
-    const b = clips.get(urlOf(clipUrls[p.word], p.kind, p.n)!)!;
-    // 只拼整帧（现有文件都是整帧，防万一）
-    return b.slice(0, frameCount(b.byteLength) * FRAME_BYTES);
-  });
+  const parts = plan.parts.map(p => p.type === "silence" ? silence(p.frames) : clips.get(urlOf(clipUrls[p.word], p.kind, p.n)!)!);
   const a = ensureAudio();
   rebuilding = true;
   if (blobUrl) URL.revokeObjectURL(blobUrl);
-  blobUrl = URL.createObjectURL(new Blob(parts, { type: "audio/mpeg" }));
+  blobUrl = URL.createObjectURL(wave(parts));
   const ci = Math.max(0, cues.findIndex((c) => c.word === atWord));
   const c = cues[ci];
   const startAt = !c ? 0 : at.fromEnd !== undefined ? Math.max(c.start, c.end - at.fromEnd) : Math.min(c.end, c.start + (at.offset ?? 0));
   set({ skipped: plan.skipped.length, duration: plan.duration, playable: cues.length, ...cursorOf(c?.word ?? -1), echo });
   updateMetadata();
+  const sourceUrl = blobUrl;
   const onMeta = () => {
     a.removeEventListener("error", onErr);
+    if (sourceUrl !== blobUrl) return;
     if (startAt > 0) a.currentTime = startAt;
     rebuilding = false;
-    if (resume) a.play().catch(() => { set({ status: "paused" }); });
+    if (resume && state.status === "playing") a.play().catch(() => { set({ status: "paused" }); });
   };
   const onErr = () => { a.removeEventListener("loadedmetadata", onMeta); };
   a.addEventListener("loadedmetadata", onMeta, { once: true });
@@ -256,17 +332,20 @@ export async function prepare(words: RunWord[], opts: RunOptions, key: VoiceKey,
   const { signal } = aborter;
   options = opts;
   set({ status: "preparing", words, bookId, index: -1, progress: { done: 0, total: 0 }, skipped: 0, duration: 0, error: "" });
-  // 例句译文是中文，与释义走同一种音频（中文音色）
-  clipUrls = await Promise.all(words.map(async (w) => ({
-    word: (await audioUrl("word", w.spelling, key)) ?? undefined,
-    definition: w.def ? (await audioUrl("definition", w.def, key)) ?? undefined : undefined,
-    examples: await Promise.all(w.examples.map(async (e) => ({
-      en: (await audioUrl("sentence", e.en, key)) ?? undefined,
-      zh: (await audioUrl("definition", e.zh, key)) ?? undefined,
-    }))),
-  })));
-  if (my !== prepareSeq) return;
-  // 只下载当前设置用得到的段：三条例句带译文全下载的话 150 词要 20 MB 上下，改设置再补
+  const voice = key.endsWith("_male") ? "male" : "female";
+  const accent = key.startsWith("uk") ? "uk" : "us";
+  function url(kind: "word" | "sentence" | "definition", text: string) {
+    const t = (kind === "sentence" ? playbackText(text) : text.trim()).slice(0, 320);
+    if (!t) return undefined;
+    if (kind === "definition") return `/api/study/run?kind=definition&t=${encodeURIComponent(t)}`;
+    return `/api/tts?t=${encodeURIComponent(t)}&accent=${kind === "word" ? "us" : accent}&voice=${voice}&kind=${kind}`;
+  }
+  clipUrls = words.map(w => ({
+    word: url("word", w.spelling),
+    definition: w.def ? url("definition", w.def) : undefined,
+    examples: w.examples.map(e => ({ en: url("sentence", e.en), zh: url("definition", e.zh) })),
+  }));
+  // 只下载当前设置用得到的片段，改设置再补。
   const urls = neededUrls(options);
   if (!(await download(urls, signal, () => my === prepareSeq))) return;
   if (!clips.size) {
@@ -288,7 +367,13 @@ export function play() {
     set({ status: "paused", error: (e as { name?: string })?.name === "NotAllowedError" ? "浏览器没有允许播放，请再点一次" : "" });
   });
 }
-export function pause() { audio?.pause(); }
+export function pause() {
+  audio?.pause();
+  if (state.status === "playing") {
+    set({ status: "paused" });
+    setPlaybackState("paused");
+  }
+}
 export function toggle() { if (state.status === "playing") pause(); else play(); }
 
 function seekToCue(ci: number) {
@@ -376,7 +461,7 @@ function reset() {
   unavailable = new Set();
   dropped = new Set();
   echo = null;
-  state = { ...INITIAL };
+  state = { ...INITIAL, sleepMode: state.sleepMode, sleepRemainingSec: state.sleepRemainingSec };
   if (audio) {
     audio.pause();
     audio.removeAttribute("src");
@@ -387,7 +472,7 @@ function reset() {
   clearMediaSession();
 }
 /** 停止：释放音频与片段，回到 idle；再开要重新准备 */
-export function stop() { reset(); set({}); }
+export function stop() { reset(); setSleepTimer("off"); }
 
 if (typeof window !== "undefined") {
   // 别处开始朗读（小喇叭、学习卡自动发音）时让位，两路声音不叠在一起

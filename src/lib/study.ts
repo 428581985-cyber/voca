@@ -818,6 +818,8 @@ export async function totals(userId: string) {
 export const RUN_WORD_OPTIONS = [30, 50, 100, 150] as const;
 export const RUN_MAX_WORDS = 150;
 export type RunWord = {
+  /** 今日已学可能跨词库，打分沿用该词最近的学习作用域。 */
+  studyScope?: string;
   wordId: string; spelling: string; display: string | null;
   /** 来源：今日队列里的复习 / 新词，或今天已在学习卡上完成的词 */
   kind: "review" | "new" | "done";
@@ -831,36 +833,79 @@ export type RunWord = {
 };
 type AiRunRow = { phoneticUs: string | null; phoneticUk: string | null; core: string | null; corePos: string | null; examples: Prisma.JsonValue };
 
-/**
- * 今天要循环朗读的词：今日队列（到期复习 + 待学新词，顺序就是学习顺序设置的顺序）在前，
- * 今天已在学习卡上完成的词（source = study 且最后一条是认识 / 已掌握，即首页「今日已完成」那批）在后，
- * 去重后截到 limit 个（不传按用户设置 runWords）。跑前听是预习、学完听是复习，两种用法都覆盖。
- */
-export async function buildRunList(userId: string, today: string, limit?: number): Promise<{ words: RunWord[]; total: number; hasBook: boolean; bookId: string | null }> {
-  const q = await buildTodayQueue(userId, today);
-  if (!q.hasBook) return { words: [], total: 0, hasBook: false, bookId: null };
-  const max = Math.min(RUN_MAX_WORDS, limit ?? q.settings.runWords);
-  const scope = await scopeOfBook(userId, q.bookId);
-  const todayLogs = await prisma.studyLog.findMany({ where: { userId, scope, studyDate: toDate(today)!, source: "study" }, orderBy: { studiedAt: "asc" }, select: { wordId: true, result: true } });
+export type RunSource = "today" | "done" | "leech" | "mywords";
+
+export async function buildRunList(userId: string, today: string, limit?: number, source: RunSource = "today") {
+  const q = source === "today" ? await buildTodayQueue(userId, today) : null;
+  const settings = q?.settings ?? await getSettings(userId);
+  const max = Math.min(RUN_MAX_WORDS, limit ?? settings.runWords);
   const kinds = new Map<string, RunWord["kind"]>();
-  for (const it of q.items) kinds.set(it.wordId, it.kind);
-  for (const id of doneTodayIds(todayLogs)) if (!kinds.has(id)) kinds.set(id, "done");
-  const ids = Array.from(kinds.keys());
-  const picked = ids.slice(0, max);
-  if (!picked.length) return { words: [], total: 0, hasBook: true, bookId: q.bookId };
+  const studyScopes = new Map<string, string>();
+  let bookId: string | null = GLOBAL_SCOPE;
+  const empty = { words: [] as RunWord[], total: 0, hasBook: false, bookId: null, source };
+  if (q) {
+    if (!q.hasBook) return empty;
+    bookId = q.bookId;
+    const scope = await scopeOfBook(userId, bookId);
+    const todayLogs = await prisma.studyLog.findMany({ where: { userId, scope, studyDate: toDate(today)!, source: "study" }, orderBy: { studiedAt: "asc" }, select: { wordId: true, result: true } });
+    for (const it of q.items) kinds.set(it.wordId, it.kind);
+    for (const id of doneTodayIds(todayLogs)) if (!kinds.has(id)) kinds.set(id, "done");
+  } else if (source === "done") {
+    const logs = await prisma.studyLog.findMany({
+      where: { userId, studyDate: toDate(today)!, source: "study", result: { in: ["know", "fuzzy", "master"] } },
+      orderBy: [{ studiedAt: "desc" }, { id: "desc" }],
+      select: { wordId: true, scope: true },
+      distinct: ["wordId"],
+    });
+    if (logs.length) bookId = logs.every(l => l.scope === logs[0].scope) ? logs[0].scope : null;
+    for (const log of logs) {
+      kinds.set(log.wordId, "done");
+      studyScopes.set(log.wordId, log.scope);
+    }
+  } else if (source === "leech") {
+    const candidates = await prisma.userWordProgress.findMany({
+      where: { userId, scope: GLOBAL_SCOPE, status: "learning", OR: [{ lapses: { gte: 2 } }, { difficulty: { gte: 7 } }] },
+      orderBy: [{ lapses: "desc" }, { difficulty: { sort: "desc", nulls: "last" } }, { wordId: "asc" }],
+      select: { wordId: true, lapses: true, difficulty: true, reps: true },
+    });
+    const fallback: string[] = [];
+    for (const p of candidates) {
+      if (isLeechWord(p.difficulty, p.reps, p.lapses)) kinds.set(p.wordId, "review");
+      else fallback.push(p.wordId);
+    }
+    if (kinds.size < max) for (const id of fallback) kinds.set(id, "review");
+  } else {
+    // 与 /api/my-words 一致，汇总所有非内置词库，最早创建的作为主词库。
+    const books = await prisma.wordbook.findMany({
+      where: { ownerId: userId, type: { not: "builtin" } }, orderBy: { createdAt: "asc" }, select: { id: true },
+    });
+    if (!books.length) return empty;
+    bookId = books[0].id;
+    const entries = await prisma.wordbookWord.findMany({
+      where: { wordbookId: { in: books.map(b => b.id) }, word: { progress: { none: { userId, scope: GLOBAL_SCOPE, status: "removed" } } } },
+      orderBy: [{ sortOrder: "desc" }, { wordId: "asc" }],
+      select: { wordId: true },
+    });
+    for (const entry of entries) kinds.set(entry.wordId, "new");
+  }
+  const picked = Array.from(kinds.keys()).slice(0, max);
+  if (!picked.length) return { ...empty, hasBook: true, bookId };
   const rows = await prisma.word.findMany({ where: { id: { in: picked } }, include: AI_RUN_SELECT });
   const byId = new Map(rows.map((w) => [w.id, w]));
   const words: RunWord[] = [];
   for (const id of picked) {
     const w = byId.get(id);
     if (!w) continue;
-    const p = pickAi<AiRunRow>(w, q.settings.aiProvider);
+    const p = pickAi<AiRunRow>(w, settings.aiProvider);
     const v = wordView(w, p?.row, p?.provider ?? null);
     const core = wordCore(w, p?.row);
-    words.push({ wordId: w.id, spelling: w.spelling, display: w.display, kind: kinds.get(id)!, phonetic: v.phonetic, def: core.def, pos: core.pos, examples: v.examples.slice(0, RUN_MAX_EXAMPLES).map((e) => ({ en: e.en, zh: e.zh })) });
+    words.push({ wordId: w.id, studyScope: studyScopes.get(id), spelling: w.spelling, display: w.display, kind: kinds.get(id)!, phonetic: v.phonetic, def: core.def, pos: core.pos, examples: v.examples.slice(0, RUN_MAX_EXAMPLES).map((e) => ({ en: e.en, zh: e.zh })) });
   }
-  // bookId：这批词属于哪本词库，跑步页里的加进度 / 已掌握打分时带上（与学习页同一个道理：离线补交时当前词库可能已换）
-  return { words, total: ids.length, hasBook: true, bookId: q.bookId };
+  return { words, total: kinds.size, hasBook: true, bookId, source };
+}
+
+function isLeechWord(difficulty: number | null, reps: number, lapses: number) {
+  return (difficulty != null && Number(difficulty.toFixed(1)) >= 7.5 && reps >= 1) || lapses >= 2;
 }
 
 /** ---------- 词库进度 / 单词列表（3.3.1 / 3.3.5） ---------- */
@@ -1022,7 +1067,7 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
     const diff = r.difficulty != null ? Number(r.difficulty.toFixed(1)) : null;
     const lapses = r.lapses ?? 0;
     const reps = r.reps ?? 0;
-    const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
+    const isLeech = isLeechWord(diff, reps, lapses);
     return {
       id: r.id, spelling: r.spelling, display: r.display, phonetic: r.phonetic ?? "", pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
       pie: pieProgress(r.status, r.stability ?? r.interval ?? 0, master),

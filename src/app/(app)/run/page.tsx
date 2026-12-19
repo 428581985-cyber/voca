@@ -1,257 +1,164 @@
-"use client";
-import { useCallback, useEffect, useState } from "react";
+﻿"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
-import { IconPlay, IconRepeat, IconX } from "@/components/Icons";
-import RunControls, { type RunAct } from "@/components/RunControls";
+import { IconPlay, IconPause, IconPrev, IconNext, IconSettings } from "@/components/Icons";
+import Modal from "@/components/Modal";
 import RunStopConfirm from "@/components/RunStopConfirm";
 import { useToast } from "@/components/Toast";
+import { useWordOverlay } from "@/components/WordOverlay";
 import WordPeek from "@/components/WordPeek";
 import WordTokens, { PickCtx } from "@/components/WordTokens";
 import { api, localToday } from "@/lib/client/api";
-import { flushPendingRates, isRetriableRateError, stashPendingRate } from "@/lib/client/pending-rates";
+import { flushPendingRates, isRetriableRateError, removePendingRate, stashPendingRate } from "@/lib/client/pending-rates";
+import { ackRate, queueRate } from "@/lib/client/offline";
 import { useMe } from "@/lib/client/useMe";
 import { voiceKeyOf } from "@/lib/client/speech";
-import { applyOptions, dropWord, jumpTo, next, pause, play, prepare, prev, replayCurrent, useRunPlayer, type RunOptions, type RunWord } from "@/lib/client/run-player";
+import { applyOptions, dropWord, next, pause, play, prepare, prev, replayCurrent, stop, setSleepTimer, useRunPlayer, type SleepTimerMode, type RunOptions, type RunWord } from "@/lib/client/run-player";
 import { useScreenWakeLock, useWakeLockSupported } from "@/lib/client/wake-lock";
 import type { UserSettings } from "@/lib/settings";
 import "./run.css";
 
+type Source = "done" | "leech" | "mywords" | "today";
 type RunResp = { words: RunWord[]; total: number; hasBook: boolean; bookId: string | null };
-const KIND_TAG: Record<RunWord["kind"], [string, string]> = { review: ["tag-review", "复习"], new: ["tag-new", "新词"], done: ["tag-result-know", "今日已学"] };
+const SOURCES: [Source, string][] = [["done", "今日已学"], ["leech", "顽固词"], ["mywords", "我的生词"], ["today", "今日全部"]];
 const SPEEDS = [0.8, 0.9, 1, 1.1, 1.2];
-const WORD_COUNTS = [30, 50, 100, 150] as const;
+const TIMERS: SleepTimerMode[] = ["off", "10m", "20m", "30m", "round"];
+const TIMER_LABEL = { off: "不定时", "10m": "10分", "20m": "20分", "30m": "30分", round: "本轮完" };
 const optionsOf = (s: UserSettings): RunOptions => ({ repeat: s.runRepeat, def: s.runDef, sentence: s.runSentence, examples: s.runExamples, gap: s.runGap, speed: s.runSpeed });
-const minutes = (sec: number) => Math.max(1, Math.round(sec / 60));
-const fetchRun = (limit: number) => api<RunResp>(`/api/study/run?date=${localToday()}&limit=${limit}`);
-/** 要下载多大（MB）：单词 + 释义约 20 KB，每条例句英文约 25 KB、译文约 20 KB */
-const sizeMb = (n: number, s: UserSettings) => Math.max(1, Math.round(n * (0.02 + (s.runSentence === "off" ? 0 : s.runExamples * (s.runSentence === "both" ? 0.045 : 0.025)))));
-
-function Seg<T extends string | number>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
-  return <div className="seg">{options.map(([v, label]) => <button key={String(v)} type="button" className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
+const fetchRun = (limit: number, source: Source) => api<RunResp>(`/api/study/run?date=${localToday()}&limit=${limit}&source=${source}`);
+function Seg<T extends string | number>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return <div className="seg">{options.map(([v, label]) => <button type="button" key={v} className={value === v ? "active" : ""} aria-pressed={value === v} onClick={() => onChange(v)}>{label}</button>)}</div>;
 }
-function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
-}
-/** 单词大字：越长字越小，长词与短语在手机上也放得下一行或两行 */
-const wordSize = (s: string) => (s.length > 14 ? " longer" : s.length > 10 ? " long" : "");
-
-/**
- * 跑步模式（需求 3.2.6）：熄屏后台循环朗读今天的学习内容。播放器是模块级单例（lib/client/run-player），
- * 这个页面只负责取今天的内容、把设置交给它、画它的状态；离开页面不停，主框架的小条可以回来。
- */
 export default function RunPage() {
   const { me, settings, update } = useMe();
-  const userId = me?.id;
   const st = useRunPlayer();
+  const overlay = useWordOverlay();
   const { toast } = useToast();
+  const [source, setSource] = useState<Source>("done");
   const [data, setData] = useState<RunResp | null>(null);
   const [loadErr, setLoadErr] = useState("");
-  const [embedded, setEmbedded] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [starting, setStarting] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
-  // 例句里点词（需求 3.2.6 / 3.2.5）：与详情页同一个点词小框；小框不自动发音（会盖住正在播的音频），换词时收起
+  const [hideDef, setHideDef] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const [peek, setPeek] = useState<string | null>(null);
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
-  const onPick = useCallback((base: string) => setPeek(base), []);
+  const [rating, setRating] = useState(false);
+  const preparingRef = useRef(false);
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  const onPick = useCallback((word: string) => setPeek(word), []);
   const closePeek = useCallback(() => setPeek(null), []);
-  const collectPeek = useCallback((spelling: string) => { setPeek(null); setCollectFor({ spelling }); }, []);
-  const wakeLockOk = useWakeLockSupported();
-
-  const load = () => fetchRun(settings.runWords).then(setData).catch((e) => setLoadErr((e as Error).message));
-  // 按设置里的词数取今天的内容：设置还没从账号读回来时是默认值，读回来后（或在下面改了词数）再取一次
-  useEffect(() => { fetchRun(settings.runWords).then(setData).catch((e) => setLoadErr((e as Error).message)); }, [settings.runWords]);
-  // iOS 上的微信 / 内嵌浏览器不保证后台播放，提示用 Safari 打开
-  useEffect(() => { const ua = navigator.userAgent; setEmbedded(/iPhone|iPad/.test(ua) && /MicroMessenger|FBAN|FBAV|Instagram|Line\/|Weibo|QQ\//i.test(ua)); }, []);
-  // 上次跑步中没网时暂存的加进度 / 已掌握：回到这页就补交（学习页进页面也会补）
-  useEffect(() => { if (userId) flushPendingRates(userId); }, [userId]);
-
-  // 播放器里的词是不是今天这批：按集合比、不看顺序——接口每次返回的顺序不稳定（混合 / 随机顺序会洗牌，
-  // 同日到期的复习词先后也不固定），开发环境 StrictMode 还会把挂载请求跑两遍，按顺序比会把同一批词当成「有更新」
-  const sameWords = !!data && st.words.length === data.words.length && (() => { const ids = new Set(st.words.map((w) => w.wordId)); return data.words.every((w) => ids.has(w.wordId)); })();
-
-  // 进入页面不自动下载：先告诉用户今天有多少词、要下载什么，点「准备音频」才开始。
-  // 点的时候重新取一次今天的内容（停止后再点、或在页面上停了很久，内容可能已经变了）
-  const startPrepare = async () => {
-    if (starting) return;
-    setStarting(true); setLoadErr("");
-    try {
-      const r = await fetchRun(settings.runWords);
-      setData(r);
-      if (r.words.length) prepare(r.words, optionsOf(settings), voiceKeyOf(settings.accent, settings.voice), r.bookId);
-    } catch (e) { setLoadErr((e as Error).message); }
-    finally { setStarting(false); }
-  };
-
-  async function save(patch: Partial<UserSettings>) {
-    const merged = { ...settings, ...patch };
-    applyOptions(optionsOf(merged));
-    try { await update(patch); } catch (e) { toast(`没有保存成功：${(e as Error).message}`); }
-  }
-
-  const words = st.words.length ? st.words : data?.words ?? [];
-  const cur = st.index >= 0 ? words[st.index] : null;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    let cancelled = false;
+    setData(null); setLoadErr("");
+    fetchRun(settings.runWords, source).then(r => { if (!cancelled) setData(r); }).catch(e => { if (!cancelled) setLoadErr((e as Error).message); });
+    return () => { cancelled = true; };
+  }, [source, settings.runWords, retry]);
+  useEffect(() => { if (me?.id) void flushPendingRates(me.id); }, [me?.id]);
+  const sameWords = !!data && st.words.length > 0 && st.words.length === data.words.length && data.words.every(w => st.words.some(p => p.wordId === w.wordId));
   const playing = st.status === "playing";
   const active = playing || st.status === "paused";
-  // 计数只算这次还在播的词：加进度 / 已掌握去掉的、没有音频跳过的都不算（与锁屏控件同一口径）
-  const position = st.index >= 0 ? `${st.pos} / ${st.playable}` : words.length ? `${words.length} 词` : "";
-  useEffect(() => setPeek(null), [st.index]);
-  /** 改设置后在补下载片段（播放不停） */
-  const toppingUp = active && st.progress.done < st.progress.total;
-  // 播放时保持亮屏：只在本页播放中持有唤醒锁（离开本页、暂停、停止都放掉；小条在别处照播但不需要亮屏）
-  const keepAwake = wakeLockOk && settings.runKeepAwake;
-  useScreenWakeLock(playing && keepAwake);
-
-  /**
-   * 加进度 / 已掌握（菜单里对当前词的操作）：先在本地生效——把这个词从这次的播放里去掉、接着播下一个，再提交打分。
-   * 与单词列表的「加进度」同一条规则：来源记为 list，不计入「今日已完成」、不占新词配额；没网时暂存，与学习卡同一份
-   */
-  const rateCurrent = async (result: "know" | "master") => {
-    const w = cur;
-    if (!w || st.index < 0) return;
-    const name = w.display ?? w.spelling;
-    const tail = dropWord(st.index) ? "，本次不再播放" : "；这是最后一个还在播的词，先留着";
-    const body = { wordId: w.wordId, result, date: localToday(), clientTs: `${w.wordId}-${Date.now()}`, source: "list" as const, wordbookId: st.bookId ?? undefined };
+  const showingPlayer = sameWords && st.status !== "idle" && st.status !== "error";
+  const cur = showingPlayer ? st.words[Math.max(0, st.index)] : data?.words[0];
+  const canControl = showingPlayer && (active || st.status === "ready");
+  const busy = starting || st.status === "preparing";
+  const wakeLockOk = useWakeLockSupported();
+  useScreenWakeLock(playing && wakeLockOk && settings.runKeepAwake);
+  useEffect(() => { setRevealed(false); setPeek(null); }, [cur?.wordId]);
+  useEffect(() => { if (!revealed) return; const id = setTimeout(() => setRevealed(false), 5000); return () => clearTimeout(id); }, [revealed]);
+  async function save(patch: Partial<UserSettings>) {
+    applyOptions(optionsOf({ ...settings, ...patch }));
+    try { await update(patch); } catch (e) { toast(`设置保存失败：${(e as Error).message}`); }
+  }
+  async function startPrepare() {
+    if (preparingRef.current) return;
+    preparingRef.current = true; setStarting(true); setLoadErr("");
+    const token = ++generation.current;
     try {
-      const res = await api<{ nextInterval: number; duplicate: boolean; skipped?: string | null }>("/api/study/rate", { method: "POST", json: body });
-      toast(res.skipped === "removed" ? `${name} 已移出学习，打分未记录${tail}`
-        : res.skipped === "mastered" ? `${name} 已是已掌握${tail}`
-        : res.skipped === "stale" ? `这条打分比其它设备上的记录旧，已记入历史${tail}`
-        : result === "master" ? `已标记为已掌握，以后不再学习${tail}`
-        : res.duplicate ? `${name} 今天已经学过${tail}`
-        : res.nextInterval === -1 ? `间隔已达上限，自动转为已掌握${tail}`
-        : res.nextInterval > 0 ? `已加进度，下次复习 ${res.nextInterval} 天后${tail}` : `已加进度${tail}`);
-    } catch (e) {
-      if (isRetriableRateError(e)) { if (userId) stashPendingRate(userId, body); toast(`网络不可用，打分已暂存、恢复后自动同步${tail}`); }
-      else toast(`没有保存成功：${(e as Error).message}`);
-    }
-  };
-  const onAct = (a: RunAct) => {
-    if (a === "prev") prev();
-    else if (a === "next") next();
-    else if (a === "toggle") { if (playing) pause(); else play(); }
-    else if (a === "stop") setStopAsk(true);
-    else if (a === "progress") rateCurrent("know");
-    else if (a === "master") rateCurrent("master");
-    else if (a === "replay") { const r = replayCurrent(); if (r) toast(r === "already" ? "已经安排好了：这遍读完后再读两遍" : "这遍读完后再读两遍"); }
-  };
-
-  let hero: React.ReactNode;
-  if (loadErr && !words.length) hero = <div className="run-hero"><p>今天的内容没能加载出来</p><p className="err-msg">{loadErr}</p><button className="btn btn-primary" onClick={() => { setLoadErr(""); load(); }}>重新加载</button></div>;
-  else if (!data && st.status === "idle") hero = <div className="run-hero"><p className="muted">正在读取今天的内容…</p></div>;
-  else if (data && !data.hasBook) hero = <div className="run-hero"><p>还没有选择词库</p><Link className="btn btn-primary" href="/wordbooks">去选择词库</Link></div>;
-  else if (data && !data.words.length && !st.words.length) hero = <div className="run-hero"><p>今天没有可播放的内容</p><p className="small muted">学习首页有待学或已完成的词时，这里就能听</p><Link className="btn btn-primary" href="/home">返回首页</Link></div>;
-  else if (st.status === "preparing") hero = (
-    <div className="run-hero">
-      <div className="run-emoji">🎧</div>
-      <p>正在准备音频 {st.progress.done} / {st.progress.total || "…"}</p>
-      <div className="progress run-progress"><i style={{ width: `${st.progress.total ? (st.progress.done / st.progress.total) * 100 : 0}%` }} /></div>
-      <p className="small muted">第一次准备会把今天要用的音频全部下载好，跑步中不再需要网络；没有现成音频的例句要现合成，可能要等一两分钟</p>
-    </div>
-  );
-  else if (st.status === "ready" && (sameWords || !data)) hero = (
-    <div className="run-hero">
-      <div className="run-emoji">🎧</div>
-      <p className="run-summary">今天 {words.length - st.skipped} 个词 · 一轮约 {minutes(st.duration / settings.runSpeed)} 分钟，循环播放</p>
-      {st.skipped > 0 && <p className="small muted">{st.skipped} 个词还没有音频，这轮先跳过</p>}
-      {data && data.total > data.words.length && <p className="small muted">今天共 {data.total} 个词，取前 {data.words.length} 个</p>}
-      <button className="btn btn-primary btn-lg btn-block run-start" onClick={play}><IconPlay /> 开始播放</button>
-      <p className="small muted">戴上耳机，点开始后就可以熄屏放进口袋；锁屏和耳机上可以暂停、切词</p>
-    </div>
-  );
-  else if (st.status === "error") hero = <div className="run-hero"><p>{st.error}</p>{loadErr && <p className="err-msg">{loadErr}</p>}<button className="btn btn-primary btn-lg" onClick={startPrepare} disabled={starting}>重新准备</button></div>;
-  else if (st.status === "idle" || st.status === "ready") hero = (
-    // 还没准备（刚进来、停止之后），或准备好的是旧的一批词：说明要做什么，点了才下载
-    <div className="run-hero">
-      <div className="run-emoji">🎧</div>
-      <p className="run-summary">今天 {data?.words.length ?? 0} 个词</p>
-      {st.status === "ready" && <p className="small muted">今天的内容有更新，重新准备后才是最新的</p>}
-      {data && data.total > data.words.length && <p className="small muted">今天共 {data.total} 个词，取前 {data.words.length} 个</p>}
-      <p className="small muted">先下载音频（约 {sizeMb(data?.words.length ?? 0, settings)} MB），之后播放不用网络</p>
-      {loadErr && <p className="err-msg">{loadErr}</p>}
-      <button className="btn btn-primary btn-lg btn-block run-prepare" onClick={startPrepare} disabled={starting}>{st.status === "ready" ? "重新准备" : "准备音频"}</button>
-      <p className="small muted">准备好再点开始，可以熄屏放进口袋</p>
-    </div>
-  );
-  else hero = (
-    // 播放中：单词（标签在同一行）、释义、例句撑满首屏，正文垂直居中、字大；操作按钮是悬浮的圆形按钮（RunControls，portal 在 body 上），
-    // 正文按它在下方还是上方留出位置。跑步 / 骑行时看一眼就能看清、伸手就能按到
-    <div className={`run-hero now ctl-${settings.runControls}`}>
-      {cur && (
-        <div className="run-now">
-          <div className="run-word-line">
-            <span className={`tag ${KIND_TAG[cur.kind][0]}`}>{KIND_TAG[cur.kind][1]}</span>
-            <div className={"run-word" + wordSize(cur.display ?? cur.spelling)}>{cur.display ?? cur.spelling}</div>
-            {st.echo && st.echo.word === st.index && <span className="run-echo" title="这遍读完后再读两遍"><IconRepeat />×{st.echo.copies - 1}</span>}
-          </div>
-          {settings.runDef && cur.def && <div className="run-def">{cur.pos && <i className="pos">{cur.pos}</i>}{cur.def}</div>}
-          {settings.runSentence !== "off" && cur.examples.length > 0 && (
-            // 例句里每个词可点（WordTokens 的 .w），本词及其变形 .hw 高亮
-            <PickCtx.Provider value={onPick}>
-              <div className="run-examples">
-                {cur.examples.slice(0, settings.runExamples).map((e, i) => (
-                  <div key={i} className="run-example">
-                    <div className="en"><WordTokens text={e.en} headword={cur.spelling} /></div>
-                    <div className="zh">{e.zh}</div>
-                  </div>
-                ))}
-              </div>
-            </PickCtx.Provider>
-          )}
-        </div>
-      )}
-      <div className="run-bottom">
-        {st.error && <p className="err-msg center">{st.error}</p>}
-        <p className="small muted run-hint">{toppingUp ? `正在补充音频 ${st.progress.done} / ${st.progress.total}，播放不受影响` : playing ? (keepAwake ? "屏幕会保持常亮，锁屏后也继续播放；锁屏和耳机上可暂停、切词" : "熄屏也会继续播放；锁屏和耳机上可暂停、切词") : "已暂停"}</p>
+      const r = await fetchRun(settings.runWords, source);
+      if (token !== generation.current || !mounted.current) return;
+      setData(r);
+      if (!r.words.length) return;
+      await prepare(r.words, optionsOf(settings), voiceKeyOf(settings.accent, settings.voice), r.bookId);
+      if (token === generation.current && mounted.current) play();
+    } catch (e) { if (mounted.current) setLoadErr((e as Error).message); }
+    finally { preparingRef.current = false; if (mounted.current) setStarting(false); }
+  }
+  async function masterCurrent() {
+    if (!cur || !playing || !showingPlayer || !me?.id || rating) return;
+    setRating(true);
+    const userId = me.id;
+    const index = st.index;
+    const body = { wordId: cur.wordId, result: "master" as const, date: localToday(), clientTs: crypto.randomUUID(), source: "list" as const, wordbookId: st.bookId ?? undefined };
+    try {
+      const row = await queueRate(userId, body);
+      if (!dropWord(index)) stop();
+      try {
+        const res = await api<{ skipped?: string | null }>("/api/study/rate", { method: "POST", json: body });
+        await ackRate(row); removePendingRate(userId, body);
+        toast(res.skipped ? "本词已移出本轮，云端进度已核对" : "已标熟并移出本轮");
+      } catch (e) {
+        if (isRetriableRateError(e)) { stashPendingRate(userId, body); toast("已保存标熟，联网后自动同步"); }
+        else { await ackRate(row); toast(`标熟未成功：${(e as Error).message}`); }
+      }
+    } catch (e) { toast(`无法保存标熟：${(e as Error).message}`); }
+    finally { setRating(false); }
+  }
+  return <main className="listen-page">
+    <header className="listen-topbar">
+      <Link href="/wordbooks" className="listen-back">‹ 词库</Link>
+      <div className="listen-title">随身听 <span className="listen-count">{showingPlayer && st.index >= 0 ? `${st.pos} / ${st.playable}` : data ? `${data.words.length} 词` : ""}</span></div>
+      <button className="listen-icon-btn" aria-label="播放设置" onClick={() => setSettingsOpen(true)}><IconSettings /></button>
+    </header>
+    <nav className="listen-sources" aria-label="选择音源">{SOURCES.map(([key, label]) => <button key={key} className={`listen-src-pill${source === key ? " on" : ""}`} aria-pressed={source === key} disabled={busy} onClick={() => setSource(key)}>{label}</button>)}</nav>
+    <section className="listen-stage" aria-label="当前单词">
+      {loadErr && <p role="alert">{loadErr} <button className="btn btn-secondary" onClick={() => setRetry(n => n + 1)}>重新加载</button></p>}
+      {!data && !loadErr && <p className="muted" role="status">正在读取音源…</p>}
+      {data && <p className="listen-meta">{SOURCES.find(([key]) => key === source)?.[1]} · {data.total} 词{data.total > data.words.length ? `，本轮 ${data.words.length} 词` : ""}</p>}
+      {data && !data.words.length && <div className="listen-empty"><p>这个音源暂时还没有词</p><p className="muted">换一个音源，让单词陪你走一段。</p><div className="listen-sources">{SOURCES.filter(([key]) => key !== source).map(([key, label]) => <button key={key} className="listen-src-pill" disabled={busy} onClick={() => setSource(key)}>{label}</button>)}</div></div>}
+      {st.status === "preparing" && <div role="status"><p>准备音频 {st.progress.done} / {st.progress.total}</p><div className="listen-prog-bar" role="progressbar" aria-label="准备音频" aria-valuemin={0} aria-valuemax={st.progress.total || 1} aria-valuenow={st.progress.done}><i style={{ width: `${st.progress.total ? st.progress.done / st.progress.total * 100 : 0}%`, transition: "width .3s ease" }} /></div></div>}
+      {cur && <div className="listen-now">
+        <h1 className="listen-word">{cur.display ?? cur.spelling}</h1>
+        <div className="listen-ipa">{cur.phonetic?.[settings.accent === "uk" ? "uk" : "us"]}</div>
+        {cur.def && <button type="button" className={`listen-def${hideDef && !revealed ? " masked" : ""}`} onClick={() => setRevealed(v => !v)} aria-label={hideDef && !revealed ? "轻点揭开释义" : "中文释义"}>{cur.pos && <i>{cur.pos} </i>}{cur.def}</button>}
+        <PickCtx.Provider value={onPick}>{cur.examples.slice(0, 2).map((e, i) => <div className="listen-ex" key={`${cur.wordId}-${i}`}><div className="en"><WordTokens text={e.en} headword={cur.spelling} /></div><div className={`zh${hideDef && !revealed ? " masked" : ""}`} style={hideDef && !revealed ? { filter: "blur(6px)" } : undefined} onClick={() => setRevealed(true)}>{e.zh}</div></div>)}</PickCtx.Provider>
+      </div>}
+      {st.error && <p role="alert">{st.error}</p>}
+      {active && data && !sameWords && <p className="muted">其他音源仍在播放，点击播放切换到此音源</p>}
+    </section>
+    <section className="listen-deck" aria-label="播放控制">
+      <div className="listen-utils">
+        <button className={`listen-util-btn${settings.runSpeed !== 1 ? " on" : ""}`} aria-label="切换倍速" onClick={() => void save({ runSpeed: SPEEDS[(SPEEDS.indexOf(settings.runSpeed) + 1) % SPEEDS.length] })}>{settings.runSpeed.toFixed(1)}x</button>
+        <button className={`listen-util-btn${st.sleepMode !== "off" ? " on" : ""}`} aria-label="切换定时关闭" onClick={() => setSleepTimer(TIMERS[(TIMERS.indexOf(st.sleepMode) + 1) % TIMERS.length])}>{st.sleepRemainingSec != null ? `${Math.ceil(st.sleepRemainingSec / 60)}m` : TIMER_LABEL[st.sleepMode]}</button>
+        <button className={`listen-util-btn${hideDef ? " on" : ""}`} aria-pressed={hideDef} onClick={() => { setHideDef(v => !v); setRevealed(false); }}>{hideDef ? "显示释义" : "盲听"}</button>
+        <button className="listen-util-btn" disabled={!playing || !showingPlayer || !me?.id || rating} onClick={() => void masterCurrent()}>标熟</button>
+        <button className="listen-util-btn" disabled={!cur} onClick={() => cur && overlay?.openWord(cur.spelling)}>词详情</button>
       </div>
-    </div>
-  );
-
-  return (
-    <main className={"run-page" + (active ? ` ctl-${settings.runControls}` : "")}>
-      <div className="run-top">
-        <Link className="btn btn-icon sm btn-ghost" href="/home" aria-label="返回首页" title="返回首页（播放不会停）"><IconX /></Link>
-        <div className="run-title">跑步模式</div>
-        <div className="run-count">{position}</div>
+      <div className="listen-transport">
+        <button className="listen-skip-btn" aria-label="上一词" disabled={!canControl || busy} onClick={prev}><IconPrev /></button>
+        <button className="listen-play-btn" aria-label={busy ? "正在准备" : playing && showingPlayer ? "暂停" : "播放"} disabled={busy || !data?.words.length} onClick={() => { if (!canControl) void startPrepare(); else if (playing) pause(); else play(); }}>{playing && showingPlayer ? <IconPause /> : <IconPlay />}</button>
+        <button className="listen-skip-btn" aria-label="下一词" disabled={!canControl || busy} onClick={next}><IconNext /></button>
       </div>
-      {embedded && <p className="run-notice">当前浏览器熄屏后可能停止播放，建议用 Safari 打开本页</p>}
-      {data && (st.status === "preparing" || st.status === "playing" || st.status === "paused") && !sameWords && <p className="run-notice">今天的内容有更新，停止后重新准备即可听到</p>}
-      {hero}
-      {/* 停止会丢掉准备好的音频，菜单里的「停止」点了先确认（RunStopConfirm） */}
-      {active && <RunControls pos={settings.runControls} playing={playing} onAct={onAct} />}
-      {/* 点词小框画在圆形按钮上方；点小框进详情是盖在本页上的浮层，播放不停 */}
-      <WordPeek word={peek} book={st.bookId} accent={settings.accent} voice={settings.voice} onClose={closePeek} onCollect={collectPeek} autoSpeak={false} bottom={settings.runControls === "bottom" ? "calc(96px + env(safe-area-inset-bottom))" : 12} />
-      <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
-      {words.length > 0 && (
-        <>
-          <div className="section-title">播放设置</div>
-          <div className="list">
-            <div className="row setting"><div className="main"><div className="title">每轮取多少个词</div></div><div className="ctl"><Seg value={settings.runWords} options={WORD_COUNTS.map((n) => [n, String(n)])} onChange={(v) => save({ runWords: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">每个单词读几遍</div></div><div className="ctl"><Seg value={settings.runRepeat} options={[[1, "1"], [2, "2"], [3, "3"]]} onChange={(v) => save({ runRepeat: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">读中文释义</div></div><div className="ctl"><Switch checked={settings.runDef} onChange={(v) => save({ runDef: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">读例句</div></div><div className="ctl"><Seg value={settings.runSentence} options={[["off", "不读"], ["en", "只读英文"], ["both", "英文 + 中文"]]} onChange={(v) => save({ runSentence: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">每个词几条例句</div></div><div className="ctl"><Seg value={settings.runExamples} options={[[1, "1"], [2, "2"], [3, "3"]]} onChange={(v) => save({ runExamples: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">词与词之间停几秒</div></div><div className="ctl"><Seg value={settings.runGap} options={[[1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]]} onChange={(v) => save({ runGap: v })} /></div></div>
-            <div className="row setting"><div className="main"><div className="title">语速</div></div><div className="ctl"><Seg value={settings.runSpeed} options={SPEEDS.map((v) => [v, v === 1 ? "1.0" : String(v)])} onChange={(v) => save({ runSpeed: v })} /></div></div>
-            {wakeLockOk && <div className="row setting"><div className="main"><div className="title">播放时保持亮屏</div></div><div className="ctl"><Switch checked={settings.runKeepAwake} onChange={(v) => save({ runKeepAwake: v })} /></div></div>}
-            <div className="row setting"><div className="main"><div className="title">操作按钮位置</div></div><div className="ctl"><Seg value={settings.runControls} options={[["bottom", "下方"], ["top", "上方"]]} onChange={(v) => save({ runControls: v })} /></div></div>
-          </div>
-          <div className="section-title">今天的词 <span className="muted" style={{ fontWeight: 400 }}>{words.length}</span></div>
-          <div className="list run-list">
-            {words.map((w, i) => {
-              // 加进度 / 已掌握去掉的词：变灰、标「本次不播」，点了不跳（没有 cue）
-              const gone = st.dropped.includes(i);
-              return (
-                <div key={w.wordId} className={"row link" + (i === st.index ? " current" : "") + (gone ? " dropped" : "")} onClick={() => { if (!gone && (active || st.status === "ready")) jumpTo(i); }}>
-                  <div className="main"><div className="title">{w.display ?? w.spelling}</div><div className="sub">{w.pos && <i className="pos">{w.pos}</i>}{w.def ?? "—"}</div></div>
-                  <span className={gone ? "tag tag-none" : `tag ${KIND_TAG[w.kind][0]}`}>{gone ? "本次不播" : KIND_TAG[w.kind][1]}</span>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-      <RunStopConfirm open={stopAsk} onClose={() => setStopAsk(false)} />
-    </main>
-  );
+      {active && <div className="listen-footer"><button className="btn btn-ghost" onClick={() => { const r = replayCurrent(); if (r) toast(r === "already" ? "已安排重听" : "本遍结束后重听两遍"); }}>重听本词</button><button className="btn btn-ghost" onClick={() => setStopAsk(true)}>停止</button></div>}
+    </section>
+    <Modal open={settingsOpen} onClose={() => setSettingsOpen(false)}>
+      <h3>播放设置</h3>
+      <div className="listen-setting"><p>单词朗读次数</p><Seg value={settings.runRepeat} options={[[1,"1"],[2,"2"],[3,"3"]]} onChange={runRepeat => void save({ runRepeat })} /></div>
+      <label className="listen-setting"><input type="checkbox" checked={settings.runDef} onChange={e => void save({ runDef: e.target.checked })} /> 朗读中文释义</label>
+      <div className="listen-setting"><p>例句朗读</p><Seg value={settings.runSentence} options={[["off","关"],["en","英文"],["both","中英"]]} onChange={runSentence => void save({ runSentence })} /></div>
+      <div className="listen-setting"><p>例句条数</p><Seg value={settings.runExamples} options={[[1,"1"],[2,"2"],[3,"3"]]} onChange={runExamples => void save({ runExamples })} /></div>
+      <div className="listen-setting"><p>词间停顿</p><Seg value={settings.runGap} options={[[1,"1s"],[2,"2s"],[3,"3s"]]} onChange={runGap => void save({ runGap })} /></div>
+      <div className="listen-setting"><p>词数上限</p><Seg value={settings.runWords} options={[[30,"30"],[50,"50"],[100,"100"],[150,"150"]]} onChange={runWords => void save({ runWords })} /></div>
+      <label className="listen-setting"><input type="checkbox" checked={settings.runKeepAwake} disabled={!wakeLockOk} onChange={e => void save({ runKeepAwake: e.target.checked })} /> 播放时保持亮屏{!wakeLockOk && "（当前浏览器不支持）"}</label>
+      <div className="actions"><button className="btn btn-primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
+    </Modal>
+    <WordPeek word={peek} book={showingPlayer ? st.bookId : data?.bookId} accent={settings.accent} voice={settings.voice} onClose={closePeek} onCollect={spelling => { setPeek(null); setCollectFor({ spelling }); }} autoSpeak={false} bottom="calc(180px + env(safe-area-inset-bottom))" />
+    <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
+    <RunStopConfirm open={stopAsk} onClose={() => { generation.current++; setStopAsk(false); }} />
+  </main>;
 }
