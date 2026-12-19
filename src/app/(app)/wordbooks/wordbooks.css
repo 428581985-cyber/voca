@@ -37,12 +37,14 @@
 
 .book-row .ops{display:flex;align-items:center;gap:8px;flex:none}
 .book-toggle{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex:none;
   height:32px;padding:0 12px;border-radius:8px;
   border:1px solid rgba(255,255,255,.12);
   background:transparent;
   color:var(--muted);font-size:13px;font-weight:500;
   cursor:pointer;transition:background .15s,color .15s,border-color .15s;
 }
+.book-toggle svg{width:14px;height:14px;flex:none}
 .book-toggle:hover{background:rgba(255,255,255,.06);color:var(--text)}
 .book-toggle.on{
   border-color:rgba(77,184,156,.35);

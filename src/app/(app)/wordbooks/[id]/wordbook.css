@@ -4,11 +4,13 @@
 .wb-header h2{margin:0;font-size:22px;font-weight:700;color:var(--text)}
 .wb-head-ops{display:flex;align-items:center;gap:8px}
 .book-toggle{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;flex:none;
   height:32px;padding:0 12px;border-radius:8px;
   border:1px solid rgba(255,255,255,.12);background:transparent;
   color:var(--muted);font-size:13px;font-weight:500;cursor:pointer;
   transition:background .15s,color .15s,border-color .15s;
 }
+.book-toggle svg{width:14px;height:14px;flex:none}
 .book-toggle:hover{background:rgba(255,255,255,.06);color:var(--text)}
 .book-toggle.on{border-color:rgba(77,184,156,.35);background:rgba(77,184,156,.12);color:#4db89c}
 .wb-bar{height:3px;max-width:360px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}

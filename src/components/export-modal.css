@@ -3,11 +3,59 @@
    挂在 Modal 的 .modal 外壳里（见 globals.css 的 .modal）
    ============================================================ */
 
-/* 弹窗壳：比默认 440px 略宽，放得下 2x2 格式卡 */
-.modal:has(.exp-modal){ max-width:520px; padding:0 }
-@media (max-width:767px){ .modal:has(.exp-modal){ padding-bottom:calc(18px + env(safe-area-inset-bottom)) } }
+/* 弹窗壳：桌面端放宽至双栏（左配置 + 右实时预览） */
+.modal:has(.exp-modal), .modal:has(.exp-shell), .modal.exp-modal{ max-width:860px; padding:0 }
+@media (max-width:767px){ .modal:has(.exp-modal), .modal:has(.exp-shell), .modal.exp-modal{ max-width:520px; padding-bottom:calc(18px + env(safe-area-inset-bottom)) } }
 
-.exp-modal{ display:flex; flex-direction:column; min-height:0 }
+.exp-modal, .exp-shell{ display:flex; flex-direction:column; min-height:0 }
+
+.exp-body{
+  display:grid; grid-template-columns:320px minmax(0,1fr); gap:18px; align-items:start;
+  padding:16px 22px 0;
+}
+.exp-controls{ display:flex; flex-direction:column; gap:14px; min-width:0 }
+.exp-controls .exp-section{ padding:0 }
+.exp-preview{
+  display:flex; flex-direction:column; gap:8px; min-width:0;
+  padding:12px; border-radius:14px;
+  background:rgba(255,255,255,.03); border:1px solid var(--border);
+}
+.exp-preview-bar{
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  font-size:12px; color:var(--muted);
+}
+.exp-preview-bar b{ color:var(--text); font-weight:600 }
+.exp-pdf-frame{
+  width:100%; height:360px; border:0; border-radius:8px; background:#fff; display:block;
+}
+.exp-png-img{
+  width:100%; max-height:360px; object-fit:contain; object-position:top center;
+  border-radius:8px; display:block; background:rgba(0,0,0,.22);
+}
+.exp-csv-wrap{
+  width:100%; max-height:360px; overflow:auto; border-radius:8px;
+  border:1px solid var(--border); background:rgba(255,255,255,.02);
+}
+.exp-csv-table{
+  width:100%; border-collapse:collapse; font-size:12px; color:var(--text);
+}
+.exp-csv-table th, .exp-csv-table td{
+  padding:7px 10px; border-bottom:1px solid var(--border); text-align:left; white-space:nowrap; max-width:180px; overflow:hidden; text-overflow:ellipsis;
+}
+.exp-csv-table th{
+  position:sticky; top:0; background:var(--card-solid); color:var(--muted); font-weight:600;
+}
+.exp-tsv-pre{
+  margin:0; padding:12px; max-height:360px; overflow:auto; border-radius:8px;
+  border:1px solid var(--border); background:rgba(0,0,0,.24);
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:12px; line-height:1.6; color:var(--text); white-space:pre;
+}
+@media (max-width:767px){
+  .exp-body{ grid-template-columns:1fr; padding:14px 16px 0; gap:14px }
+  .exp-pdf-frame{ height:260px }
+  .exp-png-img{ max-height:260px }
+}
 
 /* ---------- 头部：标题 + 词数徽标 ---------- */
 .exp-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 22px 14px; border-bottom:1px solid var(--border) }

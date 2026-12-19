@@ -1,10 +1,11 @@
 "use client";
 import "./export-modal.css";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal";
 import { useToast } from "./Toast";
 import {
   type ExportWordItem, type PdfTemplate, type ImageTheme, type ExportOptions,
+  buildWordsPdfHtml, renderWordsPngPreview, buildWordsCsvRows, buildWordsTsvPreview,
   exportWordsCsv, exportWordsTsv, exportWordsPdf, exportWordsPng,
 } from "@/lib/client/word-export";
 
@@ -32,17 +33,44 @@ export default function ExportModal({ open, onClose, title, words }: {
   const [theme, setTheme] = useState<ImageTheme>("dark");
   const [showDifficulty, setShowDifficulty] = useState(true);
   const [showPhonetic, setShowPhonetic] = useState(true);
+  const [showExample, setShowExample] = useState(false);
+  const [pngUrl, setPngUrl] = useState("");
+  const [previewError, setPreviewError] = useState("");
   const [loading, setLoading] = useState(false);
   const busy = useRef(false);
   const close = () => { if (!busy.current) onClose(); };
+
+  const options: ExportOptions = useMemo(() => ({
+    title, pdfTemplate: template, imageTheme: theme, showDifficulty, showPhonetic, showExample,
+  }), [title, template, theme, showDifficulty, showPhonetic, showExample]);
+  const pdfHtml = useMemo(() => open && format === "pdf"
+    ? buildWordsPdfHtml(words.slice(0, 12), options) : "", [open, format, words, options]);
+  const csv = useMemo(() => open && format === "csv"
+    ? buildWordsCsvRows(words, options) : { headers: [], rows: [] }, [open, format, words, options]);
+  const tsv = useMemo(() => open && format === "tsv"
+    ? buildWordsTsvPreview(words, options) : "", [open, format, words, options]);
+  useEffect(() => {
+    if (!open || format !== "png") return;
+    let cancelled = false;
+    const render = () => {
+      if (cancelled) return;
+      try {
+        setPngUrl(renderWordsPngPreview(words, options));
+        setPreviewError("");
+      } catch (error) {
+        setPngUrl("");
+        setPreviewError(error instanceof Error ? error.message : "预览失败");
+      }
+    };
+    render();
+    void document.fonts.ready.then(render);
+    return () => { cancelled = true; };
+  }, [open, format, words, options]);
 
   async function handleExport() {
     if (busy.current || !words.length) return;
     busy.current = true;
     setLoading(true);
-    const options: ExportOptions = {
-      title, pdfTemplate: template, imageTheme: theme, showDifficulty, showPhonetic,
-    };
     try {
       if (format === "csv") exportWordsCsv(words, options);
       else if (format === "tsv") exportWordsTsv(words, options);
@@ -60,8 +88,10 @@ export default function ExportModal({ open, onClose, title, words }: {
 
   return (
     <Modal open={open} onClose={close}>
-      <div className="exp-modal" aria-busy={loading}>
+      <div className="exp-shell exp-modal" aria-busy={loading}>
         <div className="exp-head"><h3>{title}</h3><span className="exp-count">共 {words.length} 词</span></div>
+        <div className="exp-body">
+          <div className="exp-controls">
         <section className="exp-section" aria-label="导出格式">
           <p className="exp-lbl">导出格式</p>
           <div className="exp-formats">
@@ -97,9 +127,25 @@ export default function ExportModal({ open, onClose, title, words }: {
             <div className="exp-checks">
               <label className="exp-check"><input type="checkbox" checked={showDifficulty} disabled={loading} onChange={(e) => setShowDifficulty(e.target.checked)} /><span className="exp-check-txt">显示难度标</span></label>
               <label className="exp-check"><input type="checkbox" checked={showPhonetic} disabled={loading} onChange={(e) => setShowPhonetic(e.target.checked)} /><span className="exp-check-txt">显示音标</span></label>
+              <label className="exp-check"><input type="checkbox" checked={showExample} disabled={loading} onChange={(e) => setShowExample(e.target.checked)} /><span className="exp-check-txt">显示例句</span></label>
             </div>
           </section>
         )}
+          </div>
+          <section className="exp-preview" aria-label="导出预览">
+            <div className="exp-preview-bar"><strong>实时预览</strong><span>
+              展示前 {Math.min(words.length, format === "pdf" ? 12 : format === "png" ? 10 : format === "csv" ? 6 : 8)} 词效果
+            </span></div>
+            {format === "pdf" && <iframe className="exp-pdf-frame" title="PDF 预览" sandbox="" srcDoc={pdfHtml} />}
+            {format === "png" && (previewError ? <p role="alert">{previewError}</p> :
+              pngUrl ? <img className="exp-png-img" src={pngUrl} alt="图片预览" /> : <p>正在生成预览…</p>)}
+            {format === "csv" && <table className="exp-csv-table">
+              <thead><tr>{csv.headers.map((header, i) => <th key={i} scope="col">{header}</th>)}</tr></thead>
+              <tbody>{csv.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>
+            </table>}
+            {format === "tsv" && <pre className="exp-tsv-pre">{tsv}</pre>}
+          </section>
+        </div>
         <div className="exp-foot">
           <button type="button" className="btn btn-secondary" disabled={loading} onClick={close}>取消</button>
           <button type="button" className="btn btn-primary" disabled={loading || !words.length} onClick={handleExport}>

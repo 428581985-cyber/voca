@@ -67,25 +67,41 @@ function csvCell(value?: string | number | null) {
   return `"${prefix}${s.replace(/"/g, '""')}"`;
 }
 
-export function exportWordsCsv(words: ExportWordItem[], opts: ExportOptions): void {
-  const rows = ["单词,音标,词性,释义,状态,记忆稳定性(天),个人难度,遗忘次数,例句"];
-  for (const w of words) {
-    const status = w.status === "mastered" ? "已掌握" : w.status === "learning" ? "学习中" : "新词";
-    rows.push([
-      headword(w), w.phonetic, w.pos, w.def, status, w.stability, w.difficulty, w.lapses,
+function csvData(words: ExportWordItem[]) {
+  return {
+    headers: ["单词", "音标", "词性", "释义", "状态", "记忆稳定性(天)", "个人难度", "遗忘次数", "例句"],
+    rows: words.map(w => [
+      headword(w), w.phonetic ?? "", w.pos ?? "", w.def ?? "",
+      w.status === "mastered" ? "已掌握" : w.status === "learning" ? "学习中" : "新词",
+      w.stability == null ? "" : String(w.stability),
+      w.difficulty == null ? "" : String(w.difficulty),
+      w.lapses == null ? "" : String(w.lapses),
       [w.exampleEn, w.exampleZh].filter(Boolean).join("\r\n"),
-    ].map(csvCell).join(","));
-  }
-  const blob = new Blob(["\uFEFF", rows.join("\r\n"), "\r\n"], { type: "text/csv;charset=utf-8" });
-  download(blob, metadata(opts).base + ".csv");
+    ]),
+  };
+}
+
+export function buildWordsCsvRows(words: ExportWordItem[], _opts: ExportOptions, maxRows = 6): { headers: string[]; rows: string[][] } {
+  return csvData(words.slice(0, Math.max(0, maxRows)));
+}
+
+export function exportWordsCsv(words: ExportWordItem[], opts: ExportOptions): void {
+  const { headers, rows } = csvData(words);
+  const lines = [headers.join(","), ...rows.map(row => row.map(csvCell).join(","))];
+  download(new Blob(["\uFEFF", lines.join("\r\n"), "\r\n"], { type: "text/csv;charset=utf-8" }), metadata(opts).base + ".csv");
+}
+
+function tsvText(words: ExportWordItem[]) {
+  return words.map(w => singleLine(headword(w)) + "\t" +
+    [w.phonetic, w.pos, w.def].map(singleLine).filter(Boolean).join(" ")).join("\r\n");
+}
+
+export function buildWordsTsvPreview(words: ExportWordItem[], _opts: ExportOptions, maxRows = 8): string {
+  return tsvText(words.slice(0, Math.max(0, maxRows)));
 }
 
 export function exportWordsTsv(words: ExportWordItem[], opts: ExportOptions): void {
-  const rows = words.map(w => {
-    const back = [w.phonetic, w.pos, w.def].map(singleLine).filter(Boolean).join(" ");
-    return singleLine(headword(w)) + "\t" + back;
-  });
-  download(new Blob([rows.join("\r\n")], { type: "text/plain;charset=utf-8" }), metadata(opts).base + ".txt");
+  download(new Blob([tsvText(words)], { type: "text/plain;charset=utf-8" }), metadata(opts).base + ".txt");
 }
 
 function html(value?: string | null) {
@@ -94,6 +110,11 @@ function html(value?: string | null) {
 }
 
 const printStyles = `
+  @media screen {
+    html { background:#eef0f2; }
+    body { box-sizing:border-box; width:210mm; min-height:297mm; padding:14mm; background:#fff; transform-origin:top left; }
+    @media (max-width:793px) { body { zoom:calc(100vw / 794px); } }
+  }
   @page { size: A4; margin: 14mm; }
   body { margin:0; color:#20272b; font:10pt/1.4 Arial,"PingFang SC","Microsoft YaHei",sans-serif; overflow-wrap:anywhere }
   header { display:flex; align-items:baseline; gap:5mm; border-bottom:1.5pt solid #254e44; padding-bottom:3mm; margin-bottom:3mm }
@@ -115,7 +136,7 @@ const printStyles = `
   p { margin:2mm 0 0; color:#364947; font-size:11pt; border-left:2pt solid #adc4bc; padding-left:3mm }
 `;
 
-export function exportWordsPdf(words: ExportWordItem[], opts: ExportOptions): void {
+export function buildWordsPdfHtml(words: ExportWordItem[], opts: ExportOptions): string {
   const { title, date } = metadata(opts);
   const template = opts.pdfTemplate ?? "standard";
   const layout = template === "standard" || template === "study" ? template : "dictation";
@@ -135,6 +156,13 @@ export function exportWordsPdf(words: ExportWordItem[], opts: ExportOptions): vo
       <div>${back}</div>${example ? `<p>${example}</p>` : ""}</section></article>`;
   }).join("");
 
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <title>${html(title)}</title><style>${printStyles}</style></head><body>
+    <header><strong>Voca</strong><h1>${html(title)}</h1><span>${words.length} 词 · ${date}</span></header>
+    <main class="${layout}">${rows}</main></body></html>`;
+}
+
+export function exportWordsPdf(words: ExportWordItem[], opts: ExportOptions): void {
   const frame = document.createElement("iframe");
   frame.style.cssText = "position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0;pointer-events:none";
   frame.setAttribute("aria-hidden", "true");
@@ -154,10 +182,7 @@ export function exportWordsPdf(words: ExportWordItem[], opts: ExportOptions): vo
       win.print();
     }));
   };
-  frame.srcdoc = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
-    <title>${html(title)}</title><style>${printStyles}</style></head><body>
-    <header><strong>Voca</strong><h1>${html(title)}</h1><span>${words.length} 词 · ${date}</span></header>
-    <main class="${layout}">${rows}</main></body></html>`;
+  frame.srcdoc = buildWordsPdfHtml(words, opts);
   document.body.appendChild(frame);
 }
 
@@ -238,9 +263,74 @@ function pngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
-export async function exportWordsPng(words: ExportWordItem[], opts: ExportOptions): Promise<void> {
-  const { title, date, base } = metadata(opts);
+function drawPngPage(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D,
+  words: ExportWordItem[], opts: ExportOptions, start: number, page: number) {
+  const { title, date } = metadata(opts);
   const theme = themes[opts.imageTheme ?? "dark"];
+  const cards: Card[] = [];
+  let height = headerHeight + footerHeight;
+  while (cards.length < 60 && start + cards.length < words.length) {
+    const card = layoutCard(ctx, words[start + cards.length], opts);
+    // Stay below 16 megapixels even when examples occupy multiple lines.
+    if (height + card.height + 8 > 5400) break;
+    cards.push(card);
+    height += card.height + 8;
+  }
+  const end = start + cards.length;
+  const multiple = page > 1 || end < words.length;
+  canvas.height = height * scale;
+  ctx.scale(scale, scale);
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = theme.background;
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(30, 31, 5, 32);
+  ctx.fillStyle = theme.text;
+  ctx.font = "bold 30px " + family;
+  ctx.fillText(wrap(ctx, singleLine(title), 675, 1)[0] ?? "", 50, 48, 675);
+  ctx.font = "16px " + family;
+  ctx.fillStyle = theme.muted;
+  const range = multiple ? `   /   第 ${start + 1}–${end} 词` : "";
+  ctx.fillText(`${words.length} 词${range}    ·    ${date}`, 50, 86, 675);
+
+  let y = headerHeight;
+  for (const [index, card] of cards.entries()) {
+    ctx.fillStyle = theme.card;
+    ctx.beginPath();
+    ctx.roundRect(28, y, 704, card.height, 14);
+    ctx.fill();
+    ctx.fillStyle = theme.accent;
+    ctx.font = "bold 15px " + family;
+    ctx.fillText(String(start + index + 1).padStart(2, "0"), 46, y + 28, 36);
+    for (const run of card.runs) {
+      ctx.font = run.font;
+      ctx.fillStyle = run.color;
+      ctx.fillText(run.text, run.x, y + run.y, run.maxWidth);
+    }
+    y += card.height + 8;
+  }
+  ctx.fillStyle = theme.accent;
+  ctx.font = "bold 19px " + family;
+  ctx.textAlign = "center";
+  ctx.fillText("Voca", width / 2, height - 34);
+  return { end, multiple };
+}
+
+export function renderWordsPngPreview(words: ExportWordItem[], opts: ExportOptions): string {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("浏览器不支持 Canvas 2D");
+  canvas.width = width * scale;
+  try {
+    drawPngPage(canvas, ctx, words.slice(0, 10), opts, 0, 1);
+    return canvas.toDataURL("image/png");
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+export async function exportWordsPng(words: ExportWordItem[], opts: ExportOptions): Promise<void> {
+  const { base } = metadata(opts);
   await document.fonts.ready;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
@@ -250,52 +340,7 @@ export async function exportWordsPng(words: ExportWordItem[], opts: ExportOption
   let page = 1;
   try {
     do {
-      const cards: Card[] = [];
-      let height = headerHeight + footerHeight;
-      while (cards.length < 60 && start + cards.length < words.length) {
-        const card = layoutCard(ctx, words[start + cards.length], opts);
-        // Stay below 16 megapixels even when examples occupy multiple lines.
-        if (height + card.height + 8 > 5400) break;
-        cards.push(card);
-        height += card.height + 8;
-      }
-      const end = start + cards.length;
-      const multiple = page > 1 || end < words.length;
-      canvas.height = height * scale;
-      ctx.scale(scale, scale);
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = theme.background;
-      ctx.fillRect(0, 0, width, height);
-      ctx.fillStyle = theme.accent;
-      ctx.fillRect(30, 31, 5, 32);
-      ctx.fillStyle = theme.text;
-      ctx.font = "bold 30px " + family;
-      ctx.fillText(wrap(ctx, singleLine(title), 675, 1)[0] ?? "", 50, 48, 675);
-      ctx.font = "16px " + family;
-      ctx.fillStyle = theme.muted;
-      const range = multiple ? `   /   第 ${start + 1}–${end} 词` : "";
-      ctx.fillText(`${words.length} 词${range}    ·    ${date}`, 50, 86, 675);
-
-      let y = headerHeight;
-      for (const [index, card] of cards.entries()) {
-        ctx.fillStyle = theme.card;
-        ctx.beginPath();
-        ctx.roundRect(28, y, 704, card.height, 14);
-        ctx.fill();
-        ctx.fillStyle = theme.accent;
-        ctx.font = "bold 15px " + family;
-        ctx.fillText(String(start + index + 1).padStart(2, "0"), 46, y + 28, 36);
-        for (const run of card.runs) {
-          ctx.font = run.font;
-          ctx.fillStyle = run.color;
-          ctx.fillText(run.text, run.x, y + run.y, run.maxWidth);
-        }
-        y += card.height + 8;
-      }
-      ctx.fillStyle = theme.accent;
-      ctx.font = "bold 19px " + family;
-      ctx.textAlign = "center";
-      ctx.fillText("Voca", width / 2, height - 34);
+      const { end, multiple } = drawPngPage(canvas, ctx, words, opts, start, page);
       download(await pngBlob(canvas), base + (multiple ? `-p${page}` : "") + ".png");
       start = end;
       page++;
