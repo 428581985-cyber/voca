@@ -1,5 +1,4 @@
 ﻿"use client";
-import "./export-modal.css";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Modal from "./Modal";
 import { useToast } from "./Toast";
@@ -120,8 +119,8 @@ export default function ExportModal({ open, onClose, title, words }: {
   ].filter(Boolean).join(" · ");
 
   return (
-    <Modal open={open} onClose={close}>
-      <div className="exp-shell exp-modal" aria-busy={loading}>
+    <Modal open={open} onClose={close} className="exp-dialog">
+      <div className="exp-shell" aria-busy={loading}>
         <div className="exp-head"><h3>方格默写词表工作台</h3><span className="exp-count">共 {words.length} 词</span></div>
         <div className="exp-body">
           <div className="exp-controls">
