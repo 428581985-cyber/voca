@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import Pie from "@/components/Pie";
-import { IconArrowUp, IconChevron, IconSearch, IconSpeaker } from "@/components/Icons";
+import { IconArrowUp, IconChevron, IconDownload, IconSearch, IconSpeaker } from "@/components/Icons";
+import ExportModal from "@/components/ExportModal";
+import type { ExportWordItem } from "@/lib/client/word-export";
 import { useToast } from "@/components/Toast";
 import { useWordOverlay } from "@/components/WordOverlay";
 import Dropdown from "@/components/Dropdown";
@@ -104,6 +106,17 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
   const [loadingMore, setLoadingMore] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [exportData, setExportData] = useState<{ title: string; words: ExportWordItem[] } | null>(null);
+  function openExport(onlySelected = false) {
+    const list = onlySelected ? rows.filter((r) => selected.has(r.id)) : rows;
+    setExportData({
+      title: (book?.name ?? "词库") + (onlySelected ? " · 已选单词" : ""),
+      words: list.map((r) => ({
+        spelling: r.spelling, display: r.display, pos: r.pos, def: r.def,
+        status: r.status, difficulty: r.difficulty, lapses: r.lapses, isLeech: r.isLeech,
+      })),
+    });
+  }
   // 最新的行与统计（供撤销快照与本地更新用，避免闭包里的旧值）
   const rowsRef = useRef<ListRow[]>([]);
   const dataRef = useRef<ListResp | null>(null);
@@ -320,6 +333,9 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
                 <h2>{book.name}</h2>
               </div>
               <div className="wb-head-ops">
+                <button type="button" className="book-toggle" disabled={!rows.length} onClick={() => openExport()}>
+                  <IconDownload /> 导出
+                </button>
                 <button type="button" className={"book-toggle" + (book.isCurrent ? " on" : "")} onClick={setCurrent}>
                   {book.isCurrent ? "在学 ✓" : "加入学习"}
                 </button>
@@ -369,6 +385,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
               <div className="row">
                 <span className="sel-count">已选 {selected.size} 词</span>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelected(new Set(rows.map((r) => r.id)))}>全选</button>
+                <button type="button" className="btn btn-ghost btn-sm" disabled={!selected.size} onClick={() => openExport(true)}>导出已选</button>
                 <span className="small faint grow">点击行勾选 · 操作后几秒内可撤销</span>
               </div>
               <div className="row acts">
@@ -383,6 +400,7 @@ export default function WordbookClient({ id, initialBook, initialError = "" }: {
           </div>
         )}
       </main>
+      <ExportModal open={exportData !== null} onClose={() => setExportData(null)} title={exportData?.title ?? ""} words={exportData?.words ?? []} />
     </AppShell>
   );
 }

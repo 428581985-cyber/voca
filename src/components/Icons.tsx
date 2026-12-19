@@ -39,3 +39,6 @@ export const IconStats = () => (<svg {...base}><line x1="18" y1="20" x2="18" y2=
 
 /** 番茄钟（需求 3.8）：顶栏按钮用的计时器图标 */
 export const IconTimer = () => (<svg {...base}><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 1.5" /><path d="M9 2h6" /><path d="M12 2v3" /></svg>);
+
+/** 导出（战役二）：向下箭头 + 底部托盘线 */
+export const IconDownload = () => (<svg {...base}><path d="M12 3v12" /><polyline points="7 11 12 16 17 11" /><path d="M4 20h16" /></svg>);

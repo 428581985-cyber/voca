@@ -1,0 +1,84 @@
+/* ============================================================
+   Voca · 导出弹窗（战役二）· 暗夜翡翠极简
+   挂在 Modal 的 .modal 外壳里（见 globals.css 的 .modal）
+   ============================================================ */
+
+/* 弹窗壳：比默认 440px 略宽，放得下 2x2 格式卡 */
+.modal:has(.exp-modal){ max-width:520px; padding:0 }
+@media (max-width:767px){ .modal:has(.exp-modal){ padding-bottom:calc(18px + env(safe-area-inset-bottom)) } }
+
+.exp-modal{ display:flex; flex-direction:column; min-height:0 }
+
+/* ---------- 头部：标题 + 词数徽标 ---------- */
+.exp-head{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:20px 22px 14px; border-bottom:1px solid var(--border) }
+.exp-head h3{ margin:0; font-size:17px; font-weight:700; letter-spacing:.2px; color:var(--text) }
+.exp-head .exp-count{ flex:none; display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; line-height:1.5; white-space:nowrap; color:var(--ok); background:var(--ok-soft) }
+:root[data-bg="paper"] .exp-head .exp-count{ color:#047857; background:rgba(5,150,105,.14) }
+
+/* ---------- 分区分组 ---------- */
+.exp-section{ padding:16px 22px 0 }
+.exp-section:last-of-type{ padding-bottom:4px }
+.exp-lbl{ margin:0 0 8px; font-size:12px; font-weight:600; letter-spacing:.5px; color:var(--muted) }
+
+/* ---------- 2x2 格式选择卡 ---------- */
+.exp-formats{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+.exp-fmt{ position:relative; display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-height:64px; padding:12px 14px; border:1px solid var(--border); border-radius:14px; background:var(--card); color:var(--text); font:inherit; text-align:left; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:border-color .16s ease, background .16s ease, transform .12s ease }
+.exp-fmt:hover{ border-color:var(--border-strong); background:var(--card-hover) }
+.exp-fmt:active{ transform:scale(.985) }
+.exp-fmt .exp-fmt-name{ font-size:14px; font-weight:600; line-height:1.4 }
+.exp-fmt .exp-fmt-desc{ font-size:12px; color:var(--muted); line-height:1.45 }
+.exp-fmt.on{ border-color:rgba(77,184,156,.45); background:rgba(77,184,156,.12) }
+.exp-fmt.on:hover{ border-color:rgba(77,184,156,.6); background:rgba(77,184,156,.16) }
+.exp-fmt.on .exp-fmt-name{ color:#7ce0c3 }
+.exp-fmt.on .exp-fmt-desc{ color:rgba(226,230,238,.7) }
+/* 未选中态在浅色主题下的柔和边线 */
+:root[data-bg="paper"] .exp-fmt{ background:rgba(255,255,255,.7); border-color:rgba(31,35,40,.1) }
+:root[data-bg="paper"] .exp-fmt:hover{ background:#fff; border-color:rgba(31,35,40,.2) }
+:root[data-bg="paper"] .exp-fmt.on{ border-color:rgba(5,150,105,.45); background:rgba(5,150,105,.1) }
+:root[data-bg="paper"] .exp-fmt.on .exp-fmt-name{ color:#047857 }
+:root[data-bg="paper"] .exp-fmt.on .exp-fmt-desc{ color:#475569 }
+
+/* ---------- 胶囊切换（模板 / 配色） ---------- */
+.exp-pills{ display:flex; flex-wrap:wrap; gap:8px }
+.exp-pill{ display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:34px; padding:0 14px; border:1px solid var(--border); border-radius:999px; background:var(--card); color:var(--muted); font:inherit; font-size:13px; font-weight:500; white-space:nowrap; cursor:pointer; -webkit-tap-highlight-color:transparent; transition:border-color .16s ease, background .16s ease, color .16s ease }
+.exp-pill:hover{ border-color:var(--border-strong); color:var(--text); background:var(--card-hover) }
+.exp-pill.on{ border-color:rgba(77,184,156,.45); background:rgba(77,184,156,.12); color:#7ce0c3; font-weight:600 }
+.exp-pill.on:hover{ border-color:rgba(77,184,156,.6); background:rgba(77,184,156,.16) }
+:root[data-bg="paper"] .exp-pill{ background:rgba(255,255,255,.7); border-color:rgba(31,35,40,.1) }
+:root[data-bg="paper"] .exp-pill.on{ border-color:rgba(5,150,105,.45); background:rgba(5,150,105,.1); color:#047857 }
+
+/* ---------- 附加项勾选行 ---------- */
+.exp-checks{ display:flex; flex-direction:column; gap:2px; margin-top:2px }
+.exp-check{ display:flex; align-items:center; gap:10px; min-height:40px; padding:4px 2px; font-size:14px; color:var(--text); cursor:pointer; -webkit-tap-highlight-color:transparent; user-select:none }
+.exp-check input{ flex:none; appearance:none; -webkit-appearance:none; width:18px; height:18px; margin:0; border:1.5px solid var(--border-strong); border-radius:6px; background:var(--card); display:grid; place-items:center; cursor:pointer; transition:border-color .15s ease, background .15s ease }
+.exp-check input::after{ content:""; width:9px; height:5px; margin-top:-2px; border:2px solid #0b1815; border-top:0; border-right:0; transform:rotate(-45deg) scale(0); transition:transform .12s ease }
+.exp-check input:checked{ border-color:rgba(77,184,156,.65); background:#4db89c }
+.exp-check input:checked::after{ transform:rotate(-45deg) scale(1) }
+.exp-check input:focus-visible{ outline:2px solid rgba(77,184,156,.5); outline-offset:2px }
+.exp-check .exp-check-txt{ min-width:0; line-height:1.45 }
+.exp-check .exp-check-sub{ display:block; font-size:12px; color:var(--muted) }
+:root[data-bg="paper"] .exp-check input{ background:#fff; border-color:rgba(31,35,40,.2) }
+:root[data-bg="paper"] .exp-check input:checked{ background:#059669; border-color:#059669 }
+:root[data-bg="paper"] .exp-check input:checked::after{ border-color:#fff }
+
+/* ---------- 底部操作按钮（右对齐） ---------- */
+.exp-foot{ display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:10px; margin-top:16px; padding:16px 22px calc(18px + env(safe-area-inset-bottom)); border-top:1px solid var(--border); background:transparent }
+.exp-foot .btn{ min-width:96px }
+
+/* ---------- 移动端窄屏（<520px） ---------- */
+@media (max-width:519px){
+  .exp-head{ padding:16px 16px 12px }
+  .exp-head h3{ font-size:16px }
+  .exp-section{ padding:14px 16px 0 }
+  .exp-formats{ gap:8px }
+  .exp-fmt{ min-height:58px; padding:10px 12px; border-radius:12px }
+  .exp-fmt .exp-fmt-name{ font-size:13.5px }
+  .exp-pills{ gap:6px }
+  .exp-pill{ min-height:32px; padding:0 12px; font-size:12.5px }
+  .exp-foot{ padding:14px 16px calc(16px + env(safe-area-inset-bottom)); gap:8px }
+  .exp-foot .btn{ flex:1; min-width:0; min-height:44px }
+}
+
+@media (prefers-reduced-motion:reduce){
+  .exp-fmt, .exp-pill, .exp-check input, .exp-check input::after{ transition:none }
+}

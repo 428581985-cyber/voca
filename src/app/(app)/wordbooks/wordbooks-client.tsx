@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import SwipeTabs from "@/components/SwipeTabs";
-import { IconChevron, IconSpeaker } from "@/components/Icons";
+import { IconChevron, IconDownload, IconSpeaker } from "@/components/Icons";
+import ExportModal from "@/components/ExportModal";
+import type { ExportWordItem } from "@/lib/client/word-export";
 import { useToast } from "@/components/Toast";
 import { api } from "@/lib/client/api";
 import { getCachedMyWords, setCachedMyWords } from "@/lib/client/prefetch";
@@ -69,6 +71,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
   const [sourceFilter, setSourceFilter] = useState<"all" | "leech" | WordSource>("all");
   const [sortBy, setSortBy] = useState<"newest" | "forget" | "stability" | "difficulty" | "alpha">("newest");
   const [adding, setAdding] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [tab, setTabState] = useState(0);
   const picked = useRef(false);
 
@@ -219,6 +222,13 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
     return list;
   }, [myWords, quickInput, sourceFilter, sortBy]);
 
+  const exportWords = useMemo<ExportWordItem[]>(() => filteredMyWords.map((w) => ({
+    spelling: w.spelling, display: w.display, phonetic: w.phonetic, pos: w.pos,
+    def: w.def, status: w.status, stability: w.stability, difficulty: w.difficulty,
+    lapses: w.lapses, isLeech: w.isLeech,
+  })), [filteredMyWords]);
+  const exportTitle = "我的生词" + (sourceFilter === "all" ? "" : ` · ${sourceFilter === "leech" ? "顽固词" : SOURCE_LABEL[sourceFilter]}`)
+    + (quickInput.trim() ? ` · ${quickInput.trim()}` : "");
   const vk = voiceKeyOf(settings.accent, settings.voice);
 
   const renderRow = (b: Book) => {
@@ -287,6 +297,9 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
 
               <div className="books-panel">
                 <div className="mywords-toolbar">
+                  <button type="button" className="book-toggle" disabled={!filteredMyWords.length} onClick={() => setExportOpen(true)}>
+                    <IconDownload /> 导出
+                  </button>
                   <form className="mywords-add" onSubmit={addQuickWord}>
                     <input
                       className="input mywords-input"
@@ -434,6 +447,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
           </div>
         )}
       </main>
+      <ExportModal open={exportOpen} onClose={() => setExportOpen(false)} title={exportTitle} words={exportWords} />
     </AppShell>
   );
 }
