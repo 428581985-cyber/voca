@@ -18,7 +18,6 @@ import { wordKind } from "@/lib/words";
 import { categorySummary, type WordCategory } from "@/lib/categories";
 import { lockedLabels } from "@/lib/locked";
 import Modal from "./Modal";
-import RootFamilyModal from "./RootFamilyModal";
 import CollectModal, { type CollectTarget } from "./CollectModal";
 import { IconBookmark, IconChevron, IconEdit, IconSpeaker, IconFlag, IconSparkle } from "./Icons";
 import { useToast } from "./Toast";
@@ -76,13 +75,6 @@ function splitSyllables(word: string): string[] {
 
 export default function WordDetail({ detail, settings, onNoteChange, onReload, studyMode = false, exFromTop = null, dots, dotState = "normal", autoPlayingEx = false, fromListen = false }: { detail: Detail; settings: UserSettings; onNoteChange?: (note: string | null) => void; onReload?: () => Promise<unknown> | void; studyMode?: boolean; exFromTop?: number | null; dots?: number; dotState?: "normal" | "fail" | "master" | "review-pass" | "none"; autoPlayingEx?: boolean; fromListen?: boolean }) {
   const { toast } = useToast();
-  const [rootFamily, setRootFamily] = useState<{ root: string; meaning: string } | null>(null);
-  const openRootFamily = (part: string, meaning: string) => {
-    const root = part.replace(/^[-\s]+|[-\s]+$/g, "");
-    if (root.length >= 2) setRootFamily({ root, meaning });
-  };
-  useEffect(() => { setRootFamily(null); }, [detail.spelling]);
-  const rootFamilyModal = <RootFamilyModal root={rootFamily?.root ?? null} fallbackMeaning={rootFamily?.meaning} currentSpelling={detail.spelling} onClose={() => setRootFamily(null)} />;
   const v = detail.view;
   const accent = settings.accent;
   const vk = voiceKeyOf(accent, settings.voice);
@@ -264,23 +256,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
         origin: v.etymology!.origin ? formatZh(v.etymology!.origin) : "",
       }
     : null;
-  const clickableRoots: Array<{ part: string; meaning: string }> = [];
-  if (rootInfo) {
-    const seen = new Set<string>();
-    const pushRoot = (raw: string, meaning: string) => {
-      const clean = raw.replace(/[^a-zA-Z]/g, "").toLowerCase();
-      if (clean.length < 2 || seen.has(clean)) return;
-      seen.add(clean);
-      clickableRoots.push({ part: raw.trim(), meaning });
-    };
-    for (const pt of rootInfo.parts) pushRoot(pt.part, pt.meaning);
-    if (clickableRoots.length === 0) {
-      for (const it of rootInfo.items) {
-        const m = it.text.match(/(-?[a-zA-Z]{2,}-?)/);
-        if (m) pushRoot(m[1], it.text);
-      }
-    }
-  }
   const mnemonicText = !hasEtym && v.mnemonic?.trim() ? formatZh(v.mnemonic) : "";
 
   const [playingEx, setPlayingEx] = useState(false);
@@ -636,16 +611,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                                     <span>{rootInfo.result}</span>
                                   </div>
                                 )}
-                                {clickableRoots.length > 0 && (
-                                  <div className="bubei-etym-row" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,.07)", flexWrap: "wrap", gap: 8 }}>
-                                    <span className="bubei-etym-tag">同根家族</span>
-                                    <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}>
-                                      {clickableRoots.map((rt, idx) => (
-                                        <button key={idx} type="button" className="root-chip-btn" title="点击查看同根词家族" onClick={() => openRootFamily(rt.part, rt.meaning)}>{rt.part}</button>
-                                      ))}
-                                    </span>
-                                  </div>
-                                )}
                               </div>
                             ) : (
                               <>
@@ -655,7 +620,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                                       <span className="bubei-formula-item" key={i}>
                                         {i > 0 && <span className="bubei-formula-plus">+</span>}
                                         <span className="bubei-formula-chip">
-                                          <button type="button" className="root-chip-btn" title="点击查看同根词家族" onClick={() => openRootFamily(pt.part, pt.meaning)}>{pt.part}</button>
+                                          <b>{pt.part}</b>
                                           <small>{pt.meaning}</small>
                                         </span>
                                       </span>
@@ -710,7 +675,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
         <WordPeek word={peek} anchorRect={peekRect} book={detail.bookId} accent={accent} voice={settings.voice} onClose={closePeek} onCollect={collectPeek} autoSpeak={true} />
         <CollectModal target={collectFor} onClose={closeCollect} />
-        {rootFamilyModal}
       </PickCtx.Provider>
     );
   }
@@ -862,16 +826,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                       <span>{rootInfo.result}</span>
                     </div>
                   )}
-                  {clickableRoots.length > 0 && (
-                    <div className="bubei-etym-row" style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(255,255,255,.07)", flexWrap: "wrap", gap: 8 }}>
-                      <span className="bubei-etym-tag">同根家族</span>
-                      <span style={{ display: "inline-flex", flexWrap: "wrap", gap: 8 }}>
-                        {clickableRoots.map((rt, idx) => (
-                          <button key={idx} type="button" className="root-chip-btn" title="点击查看同根词家族" onClick={() => openRootFamily(rt.part, rt.meaning)}>{rt.part}</button>
-                        ))}
-                      </span>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <>
@@ -881,7 +835,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
                         <span className="bubei-formula-item" key={i}>
                           {i > 0 && <span className="bubei-formula-plus">+</span>}
                           <span className="bubei-formula-chip">
-                            <button type="button" className="root-chip-btn" title="点击查看同根词家族" onClick={() => openRootFamily(pt.part, pt.meaning)}>{pt.part}</button>
+                            <b>{pt.part}</b>
                             <small>{pt.meaning}</small>
                           </span>
                         </span>
@@ -921,7 +875,6 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
       <WordPeek word={peek} anchorRect={peekRect} book={detail.bookId} accent={accent} voice={settings.voice} onClose={closePeek} onCollect={collectPeek} autoSpeak={true} />
       <CollectModal target={collectFor} onClose={closeCollect} />
-      {rootFamilyModal}
     </PickCtx.Provider>
   );
 }
