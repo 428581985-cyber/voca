@@ -281,6 +281,7 @@ export default function WordbooksClient({ initial }: { initial?: Book[]; maxOwn?
             <h1 className="page-title">词库</h1>
           </div>
           <div className="btn-row">
+            <Link className="btn btn-secondary" href="/study?mode=leech">专攻顽固词</Link>
             <Link className="btn btn-secondary" href="/vocab-test">测词汇量 · 批量标熟</Link>
             <Link className="btn btn-secondary" href="/import">导入词表</Link>
           </div>

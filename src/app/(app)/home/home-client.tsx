@@ -89,9 +89,6 @@ export default function HomeClient({ initial }: { initial?: Today; initialBook?:
                   </span>
                 </Link>
               </div>
-              {(data?.stats.leechCount ?? 0) >= 5 && (
-                <Link href="/study?mode=leech" className="home-leech-pill" onMouseEnter={() => prefetchStudyQueue("leech")} onPointerDown={() => prefetchStudyQueue("leech")}>专攻顽固词 · {data?.stats.leechCount}</Link>
-              )}
               {(data?.stats.reviewCount ?? 0) >= 200 && (
                 <p style={{ margin: "10px 0 0", textAlign: "center", fontSize: 12, color: "rgba(240,163,94,.78)" }}>
                   待复习较多，建议先清复习再学新词
