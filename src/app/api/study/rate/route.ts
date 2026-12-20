@@ -28,5 +28,5 @@ export const POST = withUser(async (req, _ctx, user) => {
   const r = body.practice
     ? await ratePractice(user.id, body.wordId, body.result === "know", today, body.clientTs!, scope)
     : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false, body.offlineBaseReps, body.easy ?? false);
-  return ok({ ...r, labels: rateLabels(r.progress, await schedulerOptions(), today) });
+  return ok({ ...r, wordId: body.wordId, scope, labels: rateLabels(r.progress, await schedulerOptions(), today) });
 });

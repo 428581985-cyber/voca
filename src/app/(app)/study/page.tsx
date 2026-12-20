@@ -20,7 +20,7 @@ import { useUser } from "@/components/UserContext";
 import { navigateStudy } from "@/lib/client/offline";
 import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
-import { NEW_PROGRESS, applyRating, type ProgressState, type RateResult } from "@/lib/scheduler";
+import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
 import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY, reviewTask } from "@/lib/study-practice";
 import { reconcileReviewGroup } from "@/lib/study-group";
 import "./study.css";
@@ -180,7 +180,6 @@ function Study({ sk, userId, mode, extra, free }: {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
-  const [difficultyPreview, setDifficultyPreview] = useState<{ key: string; value: number | null } | null>(null);
   const [checked, setChecked] = useState(false);
   const [frontDetail, setFrontDetail] = useState<Detail | null>(null);
   const [exFromTop, setExFromTop] = useState<number | null>(null);
@@ -191,6 +190,7 @@ function Study({ sk, userId, mode, extra, free }: {
   const cache = useRef(new Map<string, Detail>());
   const inFlightDetails = useRef(new Map<string, Promise<Detail>>());
   const progressCache = useRef(new Map<string, ProgressState>());
+  const rateVersions = useRef(new Map<string, number>());
   const rateChain = useRef<Promise<unknown>>(Promise.resolve());
   const availabilityRef = useRef<Availability | null>(null);
   const practiceAttempt = useRef<{ key: string; clientTs: string; passed: boolean; delta: number } | null>(null);
@@ -257,11 +257,13 @@ function Study({ sk, userId, mode, extra, free }: {
   }, []);
 
   const fetchDetail = useCallback(async (spelling: string) => {
+    const expectedId = poolRef.current.find((it) => it.spelling === spelling)?.wordId;
     const hit = cache.current.get(spelling);
-    if (hit) return hit;
+    if (hit && hit.spelling === spelling && (!expectedId || hit.id === expectedId)) return hit;
     const pending = inFlightDetails.current.get(spelling);
     if (pending) return pending;
     const request = api<Detail>(`/api/words/${encodeURIComponent(spelling)}?date=${localToday()}${bookRef.current ? `&book=${bookRef.current}` : ""}`).then((d) => {
+      if (d.spelling !== spelling || (expectedId && d.id !== expectedId)) throw new Error("词条响应与当前单词不匹配，请重试");
       const progress = progressCache.current.get(d.id);
       const first = poolRef.current.find((it) => it.wordId === d.id)?.preview?.examples[0];
       const view = first ? { ...d.view, examples: [first, ...d.view.examples.filter((e) => e.en !== first.en)] } : d.view;
@@ -271,6 +273,15 @@ function Study({ sk, userId, mode, extra, free }: {
     }).finally(() => { inFlightDetails.current.delete(spelling); });
     inFlightDetails.current.set(spelling, request);
     return request;
+  }, []);
+
+  const progressForItem = useCallback((item: Item, loaded?: Detail | null): ProgressState => {
+    const hit = cache.current.get(item.spelling);
+    const matches = (d: Detail | null | undefined) => d?.id === item.wordId && d.spelling === item.spelling;
+    return progressCache.current.get(item.wordId)
+      ?? (matches(loaded) ? loaded!.progress : undefined)
+      ?? (matches(hit) ? hit!.progress : undefined)
+      ?? item.progress ?? NEW_PROGRESS;
   }, []);
 
   useLayoutEffect(() => {
@@ -626,7 +637,7 @@ function Study({ sk, userId, mode, extra, free }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cur?.wordId, cur?.stage, step, screen, meLoading, inGroupSpell, mode]);
 
-  type RateResponse = { nextInterval?: number; progress: ProgressState; labels: Detail["labels"] };
+  type RateResponse = { wordId?: string; scope?: string; nextInterval?: number; progress: ProgressState; labels: Detail["labels"] };
   const sendRate = useCallback((body: object): Promise<RateResponse | null> => {
     // 先持久化，再后台发送；快速退出或刷新时，尚未发出的练习也能按原顺序补交。
     const serialized = JSON.stringify(body);
@@ -649,8 +660,10 @@ function Study({ sk, userId, mode, extra, free }: {
   }, [toast, userId]);
 
   const submitServerRate = useCallback(async (item: Item, r: RateResult, lapsed = false, easy = false) => {
+    const version = (rateVersions.current.get(item.wordId) ?? 0) + 1;
+    rateVersions.current.set(item.wordId, version);
     const res = await sendRate({ wordId: item.wordId, result: r, date: localToday(), clientTs: crypto.randomUUID(), wordbookId: bookRef.current ?? undefined, ...(lapsed ? { lapsed: true } : {}), ...(easy ? { easy: true } : {}) });
-    if (res) {
+    if (res && res.wordId === item.wordId && rateVersions.current.get(item.wordId) === version) {
       const progress = res.progress;
       progressCache.current.set(item.wordId, progress);
       const hit = cache.current.get(item.spelling);
@@ -711,8 +724,9 @@ function Study({ sk, userId, mode, extra, free }: {
     const forWord = cur.spelling;
     const requestId = ++answerRequestRef.current;
     if (outcome !== "master") recordPractice(outcome === "pass");
-    const hit = cache.current.get(forWord);
-    const progress = progressCache.current.get(cur.wordId) ?? cur.progress ?? { ...NEW_PROGRESS };
+    const cached = cache.current.get(forWord);
+    const hit = cached?.id === cur.wordId && cached.spelling === forWord ? cached : null;
+    const progress = progressForItem(cur, hit);
     const preview: Detail | null = hit ?? (cur.preview ? {
       id: cur.wordId, spelling: forWord, display: cur.display ?? null, view: cur.preview,
       aiAvailable: [], freq: { frq: null, bnc: null, collins: null, oxford: false, tags: [] }, categories: [],
@@ -738,32 +752,19 @@ function Study({ sk, userId, mode, extra, free }: {
     window.scrollTo(0, 0);
     try {
       const d = await fetchDetail(forWord);
-      if (!alive.current || answerRequestRef.current !== requestId || forWord !== curRef.current?.spelling) return;
+      if (!alive.current || answerRequestRef.current !== requestId || forWord !== curRef.current?.spelling || d.id !== curRef.current?.wordId) return;
       setDetail(d);
       if (!preview) playAnswer(d);
     } catch (e) {
       if (alive.current && answerRequestRef.current === requestId && !preview) setDetailErr((e as Error).message || "加载失败");
     }
-  }, [screen, cur, fetchDetail, settings, recordPractice]);
+  }, [screen, cur, fetchDetail, settings, recordPractice, progressForItem]);
 
-  // Show the current answer's FSRS result without feeding it back into the next calculation.
-  // The existing confirmation path remains the only writer of the official rating.
-  const ratingBase = cur ? progressCache.current.get(cur.wordId) ?? cur.progress ?? detail?.progress ?? NEW_PROGRESS : NEW_PROGRESS;
-  const ratingWordId = cur?.wordId;
-  const ratingLapsed = !!cur?.lapsed || answerOutcome === "fail";
-  const ratingEasy = !!cur && !inGroupSpell && taskOf(cur, mode === "leech") === "spell" && answerOutcome === "pass";
-  const ratingKey = cur ? `${cur.wordId}:${answerOutcome}:${ratingLapsed}:${ratingEasy}:${ratingBase.reps}:${ratingBase.difficulty}` : "";
-  const answerDifficulty = screen === "answer" && cur && answerOutcome !== "master"
-    ? difficultyPreview?.key === ratingKey ? difficultyPreview.value : applyRating(ratingBase, "know", localToday(), { lapsed: ratingLapsed, easy: ratingEasy }).progress.difficulty
-    : detail?.progress.difficulty;
-  const shownDetail = detail && answerDifficulty != null ? { ...detail, progress: { ...detail.progress, difficulty: answerDifficulty } } : detail;
-  useEffect(() => {
-    if (screen !== "answer" || !ratingWordId || answerOutcome === "master" || !navigator.onLine) return;
-    let active = true;
-    void api<RateResponse>("/api/study/rate", { method: "POST", json: { wordId: ratingWordId, result: "know", preview: true, date: localToday(), wordbookId: bookRef.current ?? undefined, lapsed: ratingLapsed, easy: ratingEasy } })
-      .then((r) => { if (active) setDifficultyPreview({ key: ratingKey, value: r.progress.difficulty }); }).catch(() => {});
-    return () => { active = false; };
-  }, [screen, ratingWordId, answerOutcome, ratingKey, ratingLapsed, ratingEasy]);
+  // Front and answer use the same saved progress, matched to the current word.
+  const currentDetail = cur && detail?.id === cur.wordId && detail.spelling === cur.spelling ? detail : null;
+  const ratingBase = cur ? progressForItem(cur, currentDetail) : NEW_PROGRESS;
+  const displayItem = cur ? { ...cur, progress: ratingBase } : cur;
+  const shownDetail = currentDetail ? { ...currentDetail, progress: ratingBase } : null;
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
     completedRef.current = true;
@@ -1265,7 +1266,7 @@ function Study({ sk, userId, mode, extra, free }: {
           <SpellCard
             key="spell-card"
             roundKey={`${cur.wordId}-${cur.stage}-${step}-${spellIdx}-${spellRound}`}
-            item={cur}
+            item={displayItem ?? cur}
             accent={settings.accent}
             voice={settings.voice}
             hintZh={frontHintZh}
@@ -1275,7 +1276,7 @@ function Study({ sk, userId, mode, extra, free }: {
         ) : task === "choice" || task === "listen" ? (
           <ChoiceCard
             key={`${cur.wordId}-${cur.stage}-${step}`}
-            item={cur}
+            item={displayItem ?? cur}
             listenOnly={task === "listen"}
             accent={settings.accent}
             voice={settings.voice}
@@ -1284,7 +1285,7 @@ function Study({ sk, userId, mode, extra, free }: {
         ) : (
           <RecallCard
             key={`${cur.wordId}-${cur.stage}-${step}`}
-            item={cur}
+            item={displayItem ?? cur}
             showExample={task === "context"}
             listenOnly={task === "blind"}
             accent={settings.accent}
@@ -1306,11 +1307,11 @@ function Study({ sk, userId, mode, extra, free }: {
                 <p className="muted">{detailErr}</p>
                 <button className="btn btn-secondary" onClick={() => { setDetailErr(""); setScreen("front"); }}>返回卡片</button>
               </div>
-            ) : !detail ? (
+            ) : !detail || !shownDetail ? (
               <p className="muted" style={{ padding: "32px 0" }}>加载中…</p>
             ) : (
               <WordDetail
-                detail={shownDetail ?? detail}
+                detail={shownDetail}
                 settings={settings}
                 studyMode
                 dots={answerDots}
@@ -1328,7 +1329,7 @@ function Study({ sk, userId, mode, extra, free }: {
                 exFromTop={exFromTop}
                 autoPlayingEx={autoPlayingEx}
                 fromListen={task === "listen" || task === "blind"}
-                onNoteChange={(note) => { const d = { ...detail, note }; setDetail(d); cache.current.set(d.spelling, d); }}
+                onNoteChange={(note) => { const d = { ...(cache.current.get(detail.spelling) ?? detail), note }; cache.current.set(d.spelling, d); setDetail((latest) => latest?.id === d.id ? { ...latest, note } : latest); }}
                 onReload={async () => { cache.current.delete(detail.spelling); const d = await fetchDetail(detail.spelling); if (alive.current && curRef.current?.spelling === d.spelling) setDetail(d); }}
               />
             )}
