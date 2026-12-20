@@ -15,6 +15,7 @@ export const SettingsSchema = z.object({
   exSpeaker: z.enum(["right", "left"]),
   autoPlay: z.boolean(),
   autoReadDetail: z.boolean(),
+  studySounds: z.boolean(),
   theme: z.enum(["system", "light", "dark"]),
   listMode: z.enum(["both", "en", "zh"]),
   /** 词条资料来源：auto 按厂商顺序取第一家有资料的；指定厂商没有资料时用词典兜底 */
@@ -51,7 +52,7 @@ export async function defaultSettings(): Promise<UserSettings> {
     newWords: await getConfigInt("study.default_new_words"),
     reviewLimit: await getConfigInt("study.default_review_limit"),
     order: "review-first", newOrder: "random", accent: "us", voice: "female", exSpeaker: "right",
-    autoPlay: true, autoReadDetail: true, theme: "system", listMode: "both", aiProvider: "auto",
+    autoPlay: true, autoReadDetail: true, studySounds: true, theme: "system", listMode: "both", aiProvider: "auto",
     runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "", spellAfterLearn: true,
   };
 }

@@ -6,6 +6,7 @@ import OfflineResources from "@/components/OfflineResources";
 import Modal from "@/components/Modal";
 import { useToast } from "@/components/Toast";
 import { api } from "@/lib/client/api";
+import { playStudySound } from "@/lib/client/study-sounds";
 import { resetMeCache, useMe } from "@/lib/client/useMe";
 import type { UserSettings } from "@/lib/settings";
 import { APP_VERSION, checkVersion } from "@/lib/version";
@@ -14,8 +15,8 @@ import "./settings.css";
 function Seg<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
   return <div className="seg">{options.map(([v, label]) => <button key={v} className={value === v ? "active" : ""} onClick={() => onChange(v)}>{label}</button>)}</div>;
 }
-function Switch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
-  return <label className="switch"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
+function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: string }) {
+  return <label className="switch"><input type="checkbox" aria-label={label} checked={checked} onChange={(e) => onChange(e.target.checked)} /><span /></label>;
 }
 
 /** 精简设置页：只保留学习计划、发音与账号 */
@@ -93,10 +94,17 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="section-title">发音</div>
+            <div className="section-title">发音与音效</div>
             <div className="list edge">
               <div className="row setting"><div className="main"><div className="title">出现单词时自动发音</div></div><div className="ctl"><Switch checked={s.autoPlay} onChange={(v) => save({ autoPlay: v })} /></div></div>
               <div className="row setting"><div className="main"><div className="title">查词时自动发音</div></div><div className="ctl"><Switch checked={s.autoReadDetail} onChange={(v) => save({ autoReadDetail: v })} /></div></div>
+              <div className="row setting">
+                <div className="main"><div className="title">答题音效</div><div className="desc">学习、复习和完成一组时播放提示音</div></div>
+                <div className="ctl"><Switch label="答题音效" checked={s.studySounds !== false} onChange={(v) => {
+                  if (v) playStudySound("correct");
+                  void save({ studySounds: v });
+                }} /></div>
+              </div>
             </div>
 
             <OfflineResources />

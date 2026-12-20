@@ -18,6 +18,7 @@ import { useMe } from "@/lib/client/useMe";
 import { onWordChanged } from "@/lib/client/word-events";
 import { useUser } from "@/components/UserContext";
 import { navigateStudy } from "@/lib/client/offline";
+import { playStudySound, type StudySound } from "@/lib/client/study-sounds";
 import { preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
 import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
@@ -168,6 +169,9 @@ function Study({ sk, userId, mode, extra, free }: {
 }) {
   const router = useRouter();
   const { settings, loading: meLoading } = useMe();
+  const sound = useCallback((cue: StudySound) => {
+    if (settings.studySounds !== false) playStudySound(cue);
+  }, [settings.studySounds]);
   const CARRY_KEY = `voca_carry_stages_${userId || "anonymous"}`;
   const { toast } = useToast();
   const [pool, setPool] = useState<Item[]>([]);
@@ -682,9 +686,10 @@ function Study({ sk, userId, mode, extra, free }: {
   const recordPractice = useCallback((_passed: boolean) => {}, []);
 
   const markWrong = useCallback(() => {
+    sound("retry");
     recordPractice(false);
     setAnswerOutcome("fail");
-  }, [recordPractice]);
+  }, [recordPractice, sound]);
 
   const recordSummary = useCallback((item: Item, d: Detail | null, nextInterval?: number, mastered = false, manualMaster = false) => {
     const isMastered = mastered || manualMaster || nextInterval === -1;
@@ -767,6 +772,7 @@ function Study({ sk, userId, mode, extra, free }: {
   const shownDetail = currentDetail ? { ...currentDetail, progress: ratingBase } : null;
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
+    if (!completedRef.current && finalDone > 0) sound("complete");
     completedRef.current = true;
     invalidateProgress(userId);
     if (saveTimerRef.current) {
@@ -819,7 +825,7 @@ function Study({ sk, userId, mode, extra, free }: {
     } catch { /* ignore */ }
     // 纯路径跳转 100% 命中 router.prefetch("/study/done") 缓存，消除动态 query 导致的跨网 RSC 延迟
     navigateStudy("/study/done", (url) => router.replace(url));
-  }, [router, extra, mode, userId, sk, CARRY_KEY]);
+  }, [router, extra, mode, userId, sk, CARRY_KEY, sound]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
     answerRequestRef.current++;
@@ -1128,6 +1134,7 @@ function Study({ sk, userId, mode, extra, free }: {
   /** Del 键 / 顶栏「熟」：给按钮一个微弹绿反馈；在详情页点击时展示 0.5 秒绿勾后直接切下一词 */
   const triggerMaster = useCallback(() => {
     if (!cur || busy) return;
+    sound("master");
     setMasterFlash(true);
     setTimeout(() => setMasterFlash(false), 360);
     if (screen === "front") {
@@ -1143,7 +1150,7 @@ function Study({ sk, userId, mode, extra, free }: {
         }
       }, 500);
     }
-  }, [cur, busy, screen, showAnswer, confirmAnswer]);
+  }, [cur, busy, screen, showAnswer, confirmAnswer, sound]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1265,6 +1272,7 @@ function Study({ sk, userId, mode, extra, free }: {
         task === "spell" ? (
           <SpellCard
             key="spell-card"
+            sound={sound}
             roundKey={`${cur.wordId}-${cur.stage}-${step}-${spellIdx}-${spellRound}`}
             item={displayItem ?? cur}
             accent={settings.accent}
@@ -1276,6 +1284,7 @@ function Study({ sk, userId, mode, extra, free }: {
         ) : task === "choice" || task === "listen" ? (
           <ChoiceCard
             key={`${cur.wordId}-${cur.stage}-${step}`}
+            sound={sound}
             item={displayItem ?? cur}
             listenOnly={task === "listen"}
             accent={settings.accent}
@@ -1290,7 +1299,10 @@ function Study({ sk, userId, mode, extra, free }: {
             listenOnly={task === "blind"}
             accent={settings.accent}
             voice={settings.voice}
-            onDone={(passed) => showAnswer(passed ? "pass" : "fail")}
+            onDone={(passed) => {
+              sound(passed ? "correct" : "retry");
+              void showAnswer(passed ? "pass" : "fail");
+            }}
             onMaster={triggerMaster}
             canUndo={canUndo}
             onUndo={triggerUndo}
@@ -1395,12 +1407,14 @@ function shuffleChoices<T>(arr: T[]): T[] {
 
 /** 题型 1 & 3：看英文选中文 / 听音辨义（1:1 复刻 translation / optimise 截图） */
 function ChoiceCard({
+  sound,
   item,
   listenOnly,
   accent,
   voice,
   onDone,
 }: {
+  sound: (cue: StudySound) => void;
   item: Item;
   listenOnly: boolean;
   accent: "us" | "uk";
@@ -1442,6 +1456,7 @@ function ChoiceCard({
         return;
       }
       // 一次选对：展示 0.5 秒绿色变化（含对应英文内容）后再跳答案页
+      if (!hasFailed) sound("correct");
       setSolvedRight(true);
       setRevealedCorrect(true);
       if (revealTimer.current) clearTimeout(revealTimer.current);
@@ -1453,6 +1468,7 @@ function ChoiceCard({
     }
 
     // 点中未选过的错误选项：读出选错的英文词 + 翻深酒红露出对应英文；首次选错后 550ms 柔和点亮正确项并停留当前页
+    if (!hasFailed) sound("retry");
     speakWord(c.word, vk);
     setWrongIdx((prev) => [...prev, i]);
     if (!revealedCorrect && !revealTimer.current) {
@@ -1461,7 +1477,7 @@ function ChoiceCard({
         revealTimer.current = null;
       }, 550);
     }
-  }, [choices, solvedRight, wrongIdx, revealedCorrect, onDone, vk]);
+  }, [choices, solvedRight, wrongIdx, revealedCorrect, onDone, vk, sound, hasFailed]);
 
   const mountedAtRef = useRef(Date.now());
   useEffect(() => {
@@ -1974,6 +1990,7 @@ function diffSpelling(input: string, target: string): DiffChar[] {
  * - 拼对不变绿，直接平滑过渡到详情页（且仅首次一次拼对算通过，否则留在下一轮循环）
  */
 function SpellCard({
+  sound,
   roundKey,
   item,
   accent,
@@ -1982,6 +1999,7 @@ function SpellCard({
   onAdvance,
   onInspectDetail,
 }: {
+  sound: (cue: StudySound) => void;
   roundKey: string;
   item: Item;
   accent: "us" | "uk";
@@ -2048,6 +2066,7 @@ function SpellCard({
       if (isTouch) inputRef.current?.focus();
       return;
     }
+    sound(normIn === normTarget ? "correct" : "retry");
     if (normIn === normTarget) {
       setWrongDiff(null);
       setSolved(true);
@@ -2059,7 +2078,7 @@ function SpellCard({
       replay();
       if (isTouch) inputRef.current?.focus();
     }
-  }, [target, replay, isTouch, onAdvance]);
+  }, [target, replay, isTouch, onAdvance, sound]);
 
   const submit = useCallback(() => submitValue(valRef.current), [submitValue]);
 
