@@ -1,9 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="voca-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1b2333"/>
-      <stop offset="1" stop-color="#121824"/>
-    </linearGradient>
     <linearGradient id="voca-v-left" x1="14" y1="18" x2="31" y2="47" gradientUnits="userSpaceOnUse">
       <stop offset="0" stop-color="#5ed4b5"/>
       <stop offset="1" stop-color="#43ae92"/>
@@ -18,9 +14,10 @@
       <stop offset="1" stop-color="#3fa88d"/>
     </linearGradient>
   </defs>
-  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="14" fill="url(#voca-bg)" stroke="rgba(255,255,255,0.12)" stroke-width="1.5"/>
-  <path d="M25.2 46.5 L31.8 46.5 L37.6 35.8 L31.6 31.6 Z" fill="url(#voca-v-fold)"/>
-  <path d="M13.5 18.2 L21.4 18.2 L31.8 46.5 L24.4 46.5 Z" fill="url(#voca-v-left)"/>
-  <path d="M29.6 30.6 A14.4 14.4 0 0 1 41.2 37.8" stroke="url(#voca-wave)" stroke-width="5.2" stroke-linecap="butt"/>
-  <path d="M30.2 20.6 A24.4 24.4 0 0 1 49.8 32.8" stroke="url(#voca-wave)" stroke-width="5.2" stroke-linecap="butt"/>
+  <g transform="translate(32 32) scale(1.36) translate(-32.2 -32.2)">
+    <path d="M25.2 46.5 L31.8 46.5 L37.6 35.8 L31.6 31.6 Z" fill="url(#voca-v-fold)"/>
+    <path d="M13.5 18.2 L21.4 18.2 L31.8 46.5 L24.4 46.5 Z" fill="url(#voca-v-left)"/>
+    <path d="M29.6 30.6 A14.4 14.4 0 0 1 41.2 37.8" stroke="url(#voca-wave)" stroke-width="5.2" stroke-linecap="butt"/>
+    <path d="M30.2 20.6 A24.4 24.4 0 0 1 49.8 32.8" stroke="url(#voca-wave)" stroke-width="5.2" stroke-linecap="butt"/>
+  </g>
 </svg>
