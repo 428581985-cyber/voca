@@ -208,8 +208,16 @@ body{overscroll-behavior:none}
   to{opacity:1;filter:blur(0);transform:translateY(-50%) scale(var(--syl-scale, 1))}
 }
 .syl-dot{
-  display:inline;
-  position:relative;top:2px;margin:0 1px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:0.46em;
+  margin:0;
+  font-family:var(--font-inter),"Inter",-apple-system,BlinkMacSystemFont,sans-serif;
+  font-size:0.6em;
+  line-height:1;
+  vertical-align:middle;
+  position:relative;top:-0.05em;
   color:var(--muted);font-weight:400;
   animation:syl-pop .28s cubic-bezier(.22,1,.36,1) both;
 }
@@ -427,7 +435,6 @@ body{overscroll-behavior:none}
   .front-top,.bubei-ans-head{padding:22px 14px 10px}
   .bubei-word-row,.bubei-listen-head,.bubei-listen-bar{height:42px}
   .spelling-lg,.bubei-word-slot{font-size:36px;line-height:1.15}
-  .syl-dot{font-size:36px;line-height:42px}
   .bubei-ipa-row{margin-top:8px;font-size:14px}
   .bubei-choice-sub{margin-top:18px;padding:0 14px;font-size:13px}
   .bubei-defs{margin:10px 0 12px;padding:0 14px;gap:3px}
