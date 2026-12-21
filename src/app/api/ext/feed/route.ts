@@ -46,11 +46,16 @@ export async function GET(req: Request) {
   let mapped: FeedWord[] = [];
   let reviewCount = 0;
   let newCount = 0;
+  let freeReview = false;
 
   if (rawSource === "review" || rawSource === "learn") {
-    const q = await buildTodayQueue(user.id, today, { mode: rawSource });
+    let q = await buildTodayQueue(user.id, today, { mode: rawSource });
     reviewCount = q.stats.reviewCount;
     newCount = q.stats.newCount;
+    if (rawSource === "review" && q.items.length === 0) {
+      q = await buildTodayQueue(user.id, today, { mode: "review", free: true, poolSize: limit });
+      freeReview = q.items.length > 0;
+    }
     mapped = q.items.slice(0, limit).map((it) => {
       const meanings = it.preview?.meanings ?? [];
       const def = meanings
@@ -97,7 +102,7 @@ export async function GET(req: Request) {
     }));
   }
 
-  const meta = { meta: true, source: usedSource, requested: rawSource, total: mapped.length, reviewCount, newCount };
+  const meta = { meta: true, source: usedSource, requested: rawSource, total: mapped.length, reviewCount, newCount, freeReview };
 
   if (wantStream) {
     const encoder = new TextEncoder();
@@ -126,6 +131,7 @@ export async function GET(req: Request) {
     total: mapped.length,
     reviewCount,
     newCount,
+    freeReview,
     words: mapped,
   });
 }
