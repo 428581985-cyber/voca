@@ -74,6 +74,10 @@ let topUpSeq = 0;
 let rebuilding = false;
 let prepareSeq = 0;
 let aborter: AbortController | null = null;
+/** 流式准备：首批可播词就绪后立即开播，其余片段后台按顺序继续下载并无感拼接 */
+let streaming = false;
+let builtClipsSize = 0;
+let pendingStreamRebuild = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** 同时下载几段：现成的文件几毫秒一段，要现合成的由服务端的合成并发（tts.concurrency）排队，开多几路让合成那边一直有活干 */
@@ -195,6 +199,10 @@ function ensureAudio(): HTMLAudioElement {
   a.loop = state.sleepMode !== "round";
   a.addEventListener("ended", () => {
     if (state.sleepMode !== "round" || !a.ended || !active()) return;
+    if (streaming && clips.size > builtClipsSize) {
+      build(Math.max(0, state.index), true);
+      return;
+    }
     pause();
     setSleepTimer("off");
     seekToCue(0);
@@ -204,11 +212,17 @@ function ensureAudio(): HTMLAudioElement {
     // 换 src 时元素会先把位置归零并发一次 timeupdate，这时的 0 秒不是真位置，别把当前词闪成第一个
     if (!cues.length || rebuilding) return;
     const t = a.currentTime;
-    const c = cues[cueIndexAt(cues, t)];
+    const ci = cueIndexAt(cues, t);
+    const c = cues[ci];
     if (!c) return;
     if (c.word !== state.index) { set(cursorOf(c.word)); updateMetadata(); }
     // 重放的几遍读完了（或者熄屏期间已经过去了）：等到当前词末尾的静音里再把多出来的几遍拼掉，位置照旧，听不出来
-    if (echo && t >= c.end - GAP_EDGE) { echo = null; build(c.word, state.status === "playing", { fromEnd: c.end - t }); }
+    if (echo && t >= c.end - GAP_EDGE) { echo = null; build(c.word, state.status === "playing", { fromEnd: c.end - t }); return; }
+    // 流式加载：快播到已缓冲词末尾，或后台全部下载完成后，在词尾静音区无感拼入新词
+    if (t >= c.end - GAP_EDGE && (pendingStreamRebuild || (streaming && clips.size > builtClipsSize && ci >= cues.length - 2))) {
+      pendingStreamRebuild = false;
+      build(c.word, state.status === "playing", { fromEnd: c.end - t });
+    }
   });
   // 真的开始播了，换 src 的过程就算结束（有的平台要到 play() 才加载 metadata）
   a.addEventListener("play", () => { rebuilding = false; if (active()) { set({ status: "playing", error: "" }); setPlaybackState("playing"); } });
@@ -260,22 +274,52 @@ const sizesOf = (u: ClipUrls) => ({ clips: { word: sizeOf(u.word), definition: s
 /** 拼接计划里某一段对应的 URL */
 const urlOf = (u: ClipUrls, kind: RunClipKind, n: number) => kind === "word" ? u.word : kind === "definition" ? u.definition : kind === "sentence" ? u.examples[n]?.en : u.examples[n]?.zh;
 
+/** 单个词按设置用到的片段 URL */
+function wordUrls(u: ClipUrls, opts: RunOptions): string[] {
+  const out: string[] = [];
+  if (u.word) out.push(u.word);
+  if (opts.def && u.definition) out.push(u.definition);
+  if (opts.sentence !== "off") for (const e of u.examples.slice(0, clampExamples(opts.examples))) {
+    if (e.en) out.push(e.en);
+    if (opts.sentence === "both" && e.zh) out.push(e.zh);
+  }
+  return out;
+}
+
 /** 按设置算出这一批词要用到哪些片段（去重）：单词总要，释义看 def，例句取前 examples 条、译文只在 both 时要 */
 function neededUrls(opts: RunOptions): string[] {
   const out = new Set<string>();
-  for (const u of clipUrls) {
-    if (u.word) out.add(u.word);
-    if (opts.def && u.definition) out.add(u.definition);
-    if (opts.sentence !== "off") for (const e of u.examples.slice(0, clampExamples(opts.examples))) {
-      if (e.en) out.add(e.en);
-      if (opts.sentence === "both" && e.zh) out.add(e.zh);
-    }
-  }
+  for (const u of clipUrls) for (const url of wordUrls(u, opts)) out.add(url);
   return Array.from(out);
 }
 
-/** 下载一批片段进 clips（拿不到的记进 unavailable），进度写到 state.progress；被作废（seq 变了）就中途返回 false */
-async function download(urls: string[], signal: AbortSignal, isCurrent: () => boolean): Promise<boolean> {
+/** 流式加载期间只拼入「从第 0 词起连续已就绪」的词，保证顺序不乱、单次播放内容完整 */
+function settledOmitSet(opts: RunOptions): Set<number> {
+  if (!streaming) return dropped;
+  const omit = new Set<number>(dropped);
+  let blocked = false;
+  for (let i = 0; i < clipUrls.length; i++) {
+    if (!blocked) {
+      const urls = wordUrls(clipUrls[i], opts);
+      if (urls.some((u) => !clips.has(u) && !unavailable.has(u))) blocked = true;
+    }
+    if (blocked) omit.add(i);
+  }
+  return omit;
+}
+
+/** 连续已就绪前缀里是否已有至少一个可播词（含至少 1 段可用音频） */
+function hasReadyPlayableWord(opts: RunOptions): boolean {
+  for (let i = 0; i < clipUrls.length; i++) {
+    const urls = wordUrls(clipUrls[i], opts);
+    if (urls.some((u) => !clips.has(u) && !unavailable.has(u))) return false;
+    if (!dropped.has(i) && urls.some((u) => clips.has(u))) return true;
+  }
+  return false;
+}
+
+/** 下载一批片段进 clips（拿不到的记进 unavailable），进度写到 state.progress；支持 onClip 回调实现流式起播 */
+async function download(urls: string[], signal: AbortSignal, isCurrent: () => boolean, onClip?: () => void): Promise<boolean> {
   set({ progress: { done: 0, total: urls.length } });
   let done = 0;
   await pool(urls, DOWNLOAD_CONCURRENCY, async (u) => {
@@ -285,6 +329,7 @@ async function download(urls: string[], signal: AbortSignal, isCurrent: () => bo
     if (!isCurrent()) return;
     if (clip) clips.set(u, clip); else unavailable.add(u);
     set({ progress: { done: ++done, total: urls.length } });
+    onClip?.();
   });
   return isCurrent();
 }
@@ -296,8 +341,9 @@ async function download(urls: string[], signal: AbortSignal, isCurrent: () => bo
  * 初次拼接从 0 开始不需要 seek，重拼时的 seek 与续播放在 loadedmetadata 里做。
  */
 function build(atWord: number, resume: boolean, at: { offset?: number; fromEnd?: number } = {}) {
-  const plan = buildRunPlan(clipUrls.map(sizesOf), options, { omit: dropped, echo });
+  const plan = buildRunPlan(clipUrls.map(sizesOf), options, { omit: settledOmitSet(options), echo });
   cues = plan.cues;
+  builtClipsSize = clips.size;
   const parts = plan.parts.map(p => p.type === "silence" ? silence(p.frames) : clips.get(urlOf(clipUrls[p.word], p.kind, p.n)!)!);
   const a = ensureAudio();
   rebuilding = true;
@@ -345,11 +391,40 @@ export async function prepare(words: RunWord[], opts: RunOptions, key: VoiceKey,
     definition: w.def ? url("definition", w.def) : undefined,
     examples: w.examples.map(e => ({ en: url("sentence", e.en), zh: url("definition", e.zh) })),
   }));
-  // 只下载当前设置用得到的片段，改设置再补。
+  // 只下载当前设置用得到的片段，改设置再补；首批可播词就绪立刻起播，其余后台流式缓冲
   const urls = neededUrls(options);
-  if (!(await download(urls, signal, () => my === prepareSeq))) return;
-  if (!clips.size) {
-    set({ status: "error", error: urls.length ? "没有拿到可用的音频：网络不通，或当前的音频格式不支持跑步模式" : "这些词还没有可朗读的音频" });
+  if (!urls.length) {
+    set({ status: "error", error: "这些词还没有可朗读的音频" });
+    return;
+  }
+  streaming = true;
+  let bootDone = false;
+  let resolveBoot: (() => void) | null = null;
+  const boot = new Promise<void>((r) => { resolveBoot = r; });
+  const finishBoot = () => {
+    if (bootDone) return;
+    bootDone = true;
+    resolveBoot?.();
+    resolveBoot = null;
+  };
+  const allDone = download(urls, signal, () => my === prepareSeq, () => {
+    if (my !== prepareSeq) return;
+    if (!bootDone && hasReadyPlayableWord(options)) finishBoot();
+  });
+  void allDone.then((ok) => {
+    if (!ok || my !== prepareSeq) { finishBoot(); return; }
+    streaming = false;
+    if (!bootDone) { finishBoot(); return; }
+    if (clips.size > builtClipsSize && active()) {
+      if (state.status === "playing") pendingStreamRebuild = true;
+      else build(Math.max(0, state.index), false);
+    }
+  });
+  await boot;
+  if (my !== prepareSeq) return;
+  if (!clips.size || !hasReadyPlayableWord(options)) {
+    streaming = false;
+    set({ status: "error", error: "没有拿到可用的音频：网络不通，或当前的音频格式不支持跑步模式" });
     return;
   }
   build(0, false);
@@ -386,7 +461,17 @@ function seekToCue(ci: number) {
   set(cursorOf(c.word));
   updateMetadata();
 }
-export function next() { if (audio && cues.length) seekToCue(cueIndexAt(cues, audio.currentTime) + 1); }
+export function next() {
+  if (!audio || !cues.length) return;
+  const ci = cueIndexAt(cues, audio.currentTime);
+  if (streaming && ci >= cues.length - 1 && clips.size > builtClipsSize) {
+    build(cues[ci].word, state.status === "playing");
+    const nextCi = cueIndexAt(cues, audio.currentTime);
+    if (nextCi + 1 < cues.length) seekToCue(nextCi + 1);
+    return;
+  }
+  seekToCue(ci + 1);
+}
 export function prev() { if (audio && cues.length) seekToCue(cueIndexAt(cues, audio.currentTime) - 1); }
 /** 跳到某个词（词表里点一行）；被跳过 / 去掉的词没有 cue，不动 */
 export function jumpTo(word: number) { const ci = cues.findIndex((c) => c.word === word); if (ci >= 0) seekToCue(ci); }
@@ -469,6 +554,9 @@ function reset() {
   }
   if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = ""; }
   rebuilding = false;
+  streaming = false;
+  builtClipsSize = 0;
+  pendingStreamRebuild = false;
   clearMediaSession();
 }
 /** 停止：释放音频与片段，回到 idle；再开要重新准备 */

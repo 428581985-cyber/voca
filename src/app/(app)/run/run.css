@@ -42,13 +42,18 @@
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  width:38px;
+  gap:4px;
   height:38px;
-  padding:0;
+  padding:0 14px;
   border:1px solid var(--glass-line);
-  border-radius:50%;
+  border-radius:999px;
   background:var(--glass);
   color:var(--muted);
+  font-size:13px;
+  font-weight:500;
+  line-height:1;
+  white-space:nowrap;
+  text-decoration:none;
   cursor:pointer;
   transition:background .16s,color .16s,border-color .16s,transform .08s;
 }
@@ -183,14 +188,25 @@
 
 /* 释义：盲听时毛玻璃遮罩，点一下揭开 */
 .listen-def{
+  appearance:none;
+  -webkit-appearance:none;
+  background:transparent;
+  border:0;
+  padding:4px 10px;
+  border-radius:10px;
+  font:inherit;
   font-size:16px;
   color:rgba(236,238,242,.86);
   max-width:480px;
   line-height:1.6;
   text-wrap:pretty;
+  cursor:pointer;
+  transition:background .16s,opacity .16s,filter .18s;
 }
-.listen-def .pos{
-  margin-right:8px;
+.listen-def:hover{background:var(--glass)}
+.listen-def .pos,
+.listen-def i{
+  margin-right:6px;
   font-size:.92em;
   font-style:italic;
   font-weight:600;
@@ -253,6 +269,24 @@
 .listen-ex .w.hw{color:var(--jade-strong);font-weight:700}
 
 /* ---------- 音频准备进度条 ---------- */
+.listen-stream-hint{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:6px;
+  width:100%;
+  max-width:280px;
+  font-size:13px;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+}
+.listen-stream-hint p{margin:0}
+.listen-stream-hint.compact{
+  max-width:220px;
+  font-size:12px;
+  opacity:.82;
+}
+.listen-stream-hint.compact .listen-prog-bar{height:4px}
 .listen-prog-bar{
   position:relative;
   width:100%;
@@ -320,6 +354,47 @@
   box-shadow:0 0 0 1px rgba(77,184,156,.10), 0 6px 18px rgba(77,184,156,.18);
 }
 .listen-util-btn:disabled{opacity:.38;cursor:not-allowed}
+
+/* 倍速选择列表浮层 */
+.listen-speed-wrap{position:relative;display:inline-flex}
+.listen-speed-menu{
+  position:absolute;
+  left:50%;
+  bottom:calc(100% + 8px);
+  transform:translateX(-50%);
+  min-width:96px;
+  padding:4px;
+  border-radius:12px;
+  border:1px solid var(--glass-line);
+  background:rgba(22,26,34,.96);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+  box-shadow:0 12px 32px rgba(0,0,0,.45);
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  z-index:30;
+}
+.listen-speed-menu button{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  width:100%;
+  padding:7px 10px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:500;
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+  transition:background .12s,color .12s;
+}
+.listen-speed-menu button:hover{background:var(--glass-hi);color:var(--text)}
+.listen-speed-menu button.active{background:var(--jade-soft);color:var(--jade-strong);font-weight:600}
+.listen-speed-menu .check{font-size:12px;line-height:1}
 
 /* ---------- 音乐播放器主播控 ---------- */
 .listen-transport{
@@ -543,8 +618,18 @@
   box-shadow:none;
 }
 :root[data-bg="paper"] .listen-skip-btn{color:#1f2328}
-:root[data-bg="paper"] .listen-def{color:rgba(31,35,40,.86)}
-:root[data-bg="paper"] .listen-def .pos{color:#0f8a6b}
+:root[data-bg="paper"] .listen-def{color:rgba(31,35,40,.86);background:transparent}
+:root[data-bg="paper"] .listen-def:hover{background:rgba(31,35,40,.05)}
+:root[data-bg="paper"] .listen-def .pos,
+:root[data-bg="paper"] .listen-def i{color:#0f8a6b}
+:root[data-bg="paper"] .listen-speed-menu{
+  background:rgba(255,255,255,.96);
+  border-color:rgba(31,35,40,.1);
+  box-shadow:0 12px 28px rgba(31,35,40,.12);
+}
+:root[data-bg="paper"] .listen-speed-menu button{color:#5c6470}
+:root[data-bg="paper"] .listen-speed-menu button:hover{background:rgba(31,35,40,.05);color:#1f2328}
+:root[data-bg="paper"] .listen-speed-menu button.active{background:rgba(5,150,105,.12);color:#0b6b53}
 :root[data-bg="paper"] .listen-ipa{color:#5c6470}
 :root[data-bg="paper"] .listen-ex{
   background:rgba(255,255,255,.8);

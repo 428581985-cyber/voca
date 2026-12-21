@@ -89,7 +89,7 @@ export default function AppShell({ nav, tabbar = true, hideHeader = true, childr
       )}
       <TermsNotice />
       <div className={tabbar ? "has-tabbar" : undefined}>{children}</div>
-      <RunPill />
+      <RunPill aboveTabbar={tabbar && hideHeader} />
       {newVer && (
         <button
           type="button"

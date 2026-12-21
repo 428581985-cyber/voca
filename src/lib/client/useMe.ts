@@ -51,11 +51,26 @@ export function useMe() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shell?.id, shell?.settings, shell?.currentWordbookId, shell?.termsOutdated]);
   const update = useCallback(async (patch: Partial<UserSettings>) => {
-    const s = await api<UserSettings>("/api/settings", { method: "PUT", json: patch });
-    // 缓存为空时不能把 me 置成 null：那会让界面退回默认设置，而不是服务器刚保存的值（审计 F049）
-    setMe((prev) => { const next = cached ? { ...cached, settings: s } : prev ? { ...prev, settings: s } : prev; cached = next; return next; });
-    applyTheme(s.theme);
-    return s;
+    const prevCached = cached;
+    setMe((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, settings: { ...prev.settings, ...patch } };
+      cached = next;
+      return next;
+    });
+    if (patch.theme) applyTheme(patch.theme);
+    try {
+      const s = await api<UserSettings>("/api/settings", { method: "PUT", json: patch });
+      // 缓存为空时不能把 me 置成 null：那会让界面退回默认设置，而不是服务器刚保存的值（审计 F049）
+      setMe((prev) => { const next = cached ? { ...cached, settings: s } : prev ? { ...prev, settings: s } : prev; cached = next; return next; });
+      applyTheme(s.theme);
+      return s;
+    } catch (e) {
+      cached = prevCached;
+      setMe(prevCached);
+      if (prevCached) applyTheme(prevCached.settings.theme);
+      throw e;
+    }
   }, []);
   return { me, settings: me?.settings ?? DEFAULTS, loading, failed, update, refresh: async () => { cached = await api<Me>("/api/me"); setMe(cached); } };
 }

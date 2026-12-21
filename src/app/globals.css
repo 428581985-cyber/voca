@@ -224,7 +224,8 @@ p{margin:0 0 10px}
 .run-pill .text{min-width:0;display:flex;align-items:baseline;gap:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
 .run-pill .text b{font-weight:700}
 .run-pill .text .def{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:767px){.run-pill{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px)}}
+.run-pill.above-tabbar{bottom:78px}
+@media (max-width:767px){.run-pill,.run-pill.above-tabbar{bottom:calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px)}}
 
 /* ---------- 页面容器 ---------- */
 .page{max-width:1120px;margin:0 auto;padding:24px 24px 48px}

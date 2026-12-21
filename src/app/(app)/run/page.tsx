@@ -41,6 +41,7 @@ export default function RunPage() {
   const [retry, setRetry] = useState(0);
   const [starting, setStarting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [speedOpen, setSpeedOpen] = useState(false);
   const [stopAsk, setStopAsk] = useState(false);
   const [hideDef, setHideDef] = useState(false);
   const [revealed, setRevealed] = useState(false);
@@ -48,6 +49,7 @@ export default function RunPage() {
   const [collectFor, setCollectFor] = useState<CollectTarget | null>(null);
   const [rating, setRating] = useState(false);
   const preparingRef = useRef(false);
+  const speedWrapRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const mounted = useRef(true);
   const onPick = useCallback((word: string) => setPeek(word), []);
@@ -71,6 +73,14 @@ export default function RunPage() {
   useScreenWakeLock(playing && wakeLockOk && settings.runKeepAwake);
   useEffect(() => { setRevealed(false); setPeek(null); }, [cur?.wordId]);
   useEffect(() => { if (!revealed) return; const id = setTimeout(() => setRevealed(false), 5000); return () => clearTimeout(id); }, [revealed]);
+  useEffect(() => {
+    if (!speedOpen) return;
+    const onDown = (e: PointerEvent) => { if (!speedWrapRef.current?.contains(e.target as Node)) setSpeedOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSpeedOpen(false); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [speedOpen]);
   async function save(patch: Partial<UserSettings>) {
     applyOptions(optionsOf({ ...settings, ...patch }));
     try { await update(patch); } catch (e) { toast(`设置保存失败：${(e as Error).message}`); }
@@ -121,11 +131,12 @@ export default function RunPage() {
       {!data && !loadErr && <p className="muted" role="status">正在读取音源…</p>}
       {data && <p className="listen-meta">{SOURCES.find(([key]) => key === source)?.[1]} · {data.total} 词{data.total > data.words.length ? `，本轮 ${data.words.length} 词` : ""}</p>}
       {data && !data.words.length && <div className="listen-empty"><p>这个音源暂时还没有词</p><p className="muted">换一个音源，让单词陪你走一段。</p><div className="listen-sources">{SOURCES.filter(([key]) => key !== source).map(([key, label]) => <button key={key} className="listen-src-pill" disabled={busy} onClick={() => setSource(key)}>{label}</button>)}</div></div>}
-      {st.status === "preparing" && <div role="status"><p>准备音频 {st.progress.done} / {st.progress.total}</p><div className="listen-prog-bar" role="progressbar" aria-label="准备音频" aria-valuemin={0} aria-valuemax={st.progress.total || 1} aria-valuenow={st.progress.done}><i style={{ width: `${st.progress.total ? st.progress.done / st.progress.total * 100 : 0}%`, transition: "width .3s ease" }} /></div></div>}
+      {st.status === "preparing" && <div role="status" className="listen-stream-hint"><p>正在准备首词音频 {st.progress.done} / {st.progress.total}</p><div className="listen-prog-bar" role="progressbar" aria-label="准备音频" aria-valuemin={0} aria-valuemax={st.progress.total || 1} aria-valuenow={st.progress.done}><i style={{ width: `${st.progress.total ? st.progress.done / st.progress.total * 100 : 0}%`, transition: "width .3s ease" }} /></div></div>}
+      {st.status !== "preparing" && st.progress.total > 0 && st.progress.done < st.progress.total && <div role="status" className="listen-stream-hint compact"><p>后台缓冲 {st.progress.done} / {st.progress.total}</p><div className="listen-prog-bar" role="progressbar" aria-label="后台缓冲" aria-valuemin={0} aria-valuemax={st.progress.total || 1} aria-valuenow={st.progress.done}><i style={{ width: `${st.progress.total ? st.progress.done / st.progress.total * 100 : 0}%`, transition: "width .3s ease" }} /></div></div>}
       {cur && <div className="listen-now">
         <h1 className="listen-word">{cur.display ?? cur.spelling}</h1>
         <div className="listen-ipa">{cur.phonetic?.[settings.accent === "uk" ? "uk" : "us"]}</div>
-        {cur.def && <button type="button" className={`listen-def${hideDef && !revealed ? " masked" : ""}`} onClick={() => setRevealed(v => !v)} aria-label={hideDef && !revealed ? "轻点揭开释义" : "中文释义"}>{cur.pos && <i>{cur.pos} </i>}{cur.def}</button>}
+        {cur.def && <button type="button" className={`listen-def${hideDef && !revealed ? " masked" : ""}`} onClick={() => setRevealed(v => !v)} aria-label={hideDef && !revealed ? "轻点揭开释义" : "中文释义"}>{cur.pos && <i className="pos">{cur.pos} </i>}{cur.def}</button>}
         <PickCtx.Provider value={onPick}>{cur.examples.slice(0, 2).map((e, i) => <div className="listen-ex" key={`${cur.wordId}-${i}`}><div className="en"><WordTokens text={e.en} headword={cur.spelling} /></div><div className={`zh${hideDef && !revealed ? " masked" : ""}`} style={hideDef && !revealed ? { filter: "blur(6px)" } : undefined} onClick={() => setRevealed(true)}>{e.zh}</div></div>)}</PickCtx.Provider>
       </div>}
       {st.error && <p role="alert">{st.error}</p>}
@@ -133,7 +144,26 @@ export default function RunPage() {
     </section>
     <section className="listen-deck" aria-label="播放控制">
       <div className="listen-utils">
-        <button className={`listen-util-btn${settings.runSpeed !== 1 ? " on" : ""}`} aria-label="切换倍速" onClick={() => void save({ runSpeed: SPEEDS[(SPEEDS.indexOf(settings.runSpeed) + 1) % SPEEDS.length] })}>{settings.runSpeed.toFixed(1)}x</button>
+        <div className="listen-speed-wrap" ref={speedWrapRef}>
+          <button type="button" className={`listen-util-btn${settings.runSpeed !== 1 ? " on" : ""}`} aria-label="切换倍速" aria-haspopup="listbox" aria-expanded={speedOpen} onClick={() => setSpeedOpen(v => !v)}>{settings.runSpeed.toFixed(1)}x</button>
+          {speedOpen && (
+            <div className="listen-speed-menu" role="listbox" aria-label="选择倍速">
+              {SPEEDS.map((sp) => (
+                <button
+                  type="button"
+                  key={sp}
+                  role="option"
+                  aria-selected={settings.runSpeed === sp}
+                  className={settings.runSpeed === sp ? "active" : undefined}
+                  onClick={() => { setSpeedOpen(false); if (settings.runSpeed !== sp) void save({ runSpeed: sp }); }}
+                >
+                  <span>{sp.toFixed(1)}x</span>
+                  {settings.runSpeed === sp && <span className="check" aria-hidden="true">✓</span>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button className={`listen-util-btn${st.sleepMode !== "off" ? " on" : ""}`} aria-label="切换定时关闭" onClick={() => setSleepTimer(TIMERS[(TIMERS.indexOf(st.sleepMode) + 1) % TIMERS.length])}>{st.sleepRemainingSec != null ? `${Math.ceil(st.sleepRemainingSec / 60)}m` : TIMER_LABEL[st.sleepMode]}</button>
         <button className={`listen-util-btn${hideDef ? " on" : ""}`} aria-pressed={hideDef} onClick={() => { setHideDef(v => !v); setRevealed(false); }}>{hideDef ? "显示释义" : "盲听"}</button>
         <button className="listen-util-btn" disabled={!playing || !showingPlayer || !me?.id || rating} onClick={() => void masterCurrent()}>标熟</button>

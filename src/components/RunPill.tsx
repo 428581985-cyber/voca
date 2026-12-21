@@ -6,14 +6,14 @@ import RunStopConfirm from "./RunStopConfirm";
 import { pause, play, useRunPlayer } from "@/lib/client/run-player";
 
 /** 跑步模式（需求 3.2.6）离开 /run 后主框架底部的小条：当前词、暂停 / 继续、停止，点正文回到跑步页 */
-export default function RunPill() {
+export default function RunPill({ aboveTabbar = false }: { aboveTabbar?: boolean }) {
   const st = useRunPlayer();
   const [stopAsk, setStopAsk] = useState(false);
   if (st.status !== "playing" && st.status !== "paused") return null;
   const w = st.words[st.index];
   return (
     <>
-      <div className="run-pill" role="status">
+      <div className={`run-pill${aboveTabbar ? " above-tabbar" : ""}`} role="status">
         <Link href="/run" className="body" prefetch={false}>
           <span className="icon">🎧</span>
           <span className="text"><b>{w ? w.display ?? w.spelling : "跑步模式"}</b>{w?.def && <span className="def">{w.def}</span>}</span>
