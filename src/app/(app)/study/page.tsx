@@ -61,7 +61,7 @@ type TodayResp = {
   bookId: string | null;
 };
 
-const ACTIVE_WINDOW = 7;
+const ACTIVE_WINDOW = 5;
 
 function invalidateProgress(userId?: string) {
   invalidateSwr("home:today", userId);
@@ -136,11 +136,16 @@ function pickNextWord(pool: Item[], step: number, lastWordId: string | null): { 
  * - 新词 / 复习遗忘词：0=看词选义 → 1=例句回忆 → 2=听音辨义 → 3=纯看词回忆
  */
 function taskOf(item: Item, leech = false): TaskType {
-  if (item.kind === "review" && item.lapsed) return "bare";
+  if (item.kind === "review" && item.lapsed) {
+    // 忘词 2 阶渐进回炉：stage 2（第 1 阶）给例句语境破冰，stage 3（第 2 阶终验）纯看词无提示独立验收
+    return item.stage <= 2 ? "context" : "bare";
+  }
   if (leech) return (item.progress?.stability ?? 0) >= 15 ? "spell" : "blind";
   const hasChoices = (item.choices?.length ?? 0) === 4;
   if (item.kind === "review" && !item.lapsed) {
-    return reviewTask(item.progress?.stability);
+    const base = reviewTask(item.progress?.stability);
+    if ((item.progress?.lapses ?? 0) >= 2 && base !== "spell") return "context";
+    return base;
   }
   if (item.stage === 0) return hasChoices ? "choice" : "context";
   if (item.stage === 1) return "context";
@@ -1010,13 +1015,13 @@ function Study({ sk, userId, mode, extra, free }: {
           finishOrAdvance(nextPool, done, total, cur.wordId);
         }
       } else {
-        // 答错 / 不认识 / 记错了：新词归零重学，复习词只补一次回忆，2~3 步后趁热补考
+        // 答错 / 不认识 / 记错了：新词归零重学，复习词进入 2 阶渐进回炉（stage 2 语境破冰 → stage 3 无提示终验）
         const gap = nextGap(0, step, true);
-        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 3 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
+        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 2 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     } else {
-      // 首次复习词：认识 0ms 乐观过关（后台落库）；不认识则转入最后一步轻回炉
+      // 首次复习词：认识 0ms 乐观过关（后台落库）；不认识则进入 2 阶渐进回炉
       if (action === "pass") {
         const estDays = estimateNextDays(cur, detail);
         void submitServerRate(cur, "know", false, taskOf(cur) === "spell", answerHard);
@@ -1026,7 +1031,7 @@ function Study({ sk, userId, mode, extra, free }: {
         finishOrAdvance(nextPool, done + 1, total, cur.wordId);
       } else {
         const gap = nextGap(0, step, true);
-        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 3 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
+        const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 2 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
@@ -1080,7 +1085,7 @@ function Study({ sk, userId, mode, extra, free }: {
       finishOrAdvance(nextPool, done + 1, total, cur.wordId);
     } else {
       const gap = nextGap(0, step, true);
-      const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 3 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
+      const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, stage: cur.kind === "review" ? 2 : 0, lapsed: true, dueAt: step + 1 + gap } : x));
       finishOrAdvance(nextPool, done, total, cur.wordId);
     }
   }, [cur, busy, inGroupSpell, spellPassed, spellIdx, pool, done, total, step, goSummary, estimateNextDays, submitServerRate, recordSummary, finishOrAdvance, recordPractice]);
