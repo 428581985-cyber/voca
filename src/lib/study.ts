@@ -328,7 +328,7 @@ export type RateOutcome = Awaited<ReturnType<typeof rateWord>>;
  * 单词列表的「加进度」靠它先拿到结果本地显示，撤销期过后再用同一个 clientTs 真正提交。
  * scope 是进度作用域（见 scopeOfBook）：读写哪一套进度、守卫看哪一套记录，都只在这个作用域里
  */
-export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, _practiceRated = false, offlineBaseReps?: number, easy = false) {
+export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, _practiceRated = false, offlineBaseReps?: number, easy = false, hard = false) {
   const opts = await schedulerOptions();
   // 「今天」一律按客户端本地日期存的 study_date 算，不用服务器 UTC 时刻（审计 F035）
   const studyDate = toDate(today)!;
@@ -369,7 +369,7 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
         if (!preview) await tx.studyLog.create({ data: { userId, wordId, result, nextInterval: existing?.interval ?? 0, clientTs: clientTs ?? null, studyDate, source, scope } });
         return { progress: toProgressState(existing), nextInterval: existing?.interval ?? 0, requeueToday: false, duplicate: false, skipped: "stale" as string | null };
       }
-      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed, easy });
+      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed, easy, hard });
       const p = outcome.progress;
       if (!preview) {
         const fields = { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: toDate(p.dueDate), lastReview: toDate(p.lastReview) };

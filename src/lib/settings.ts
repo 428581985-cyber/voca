@@ -16,6 +16,7 @@ export const SettingsSchema = z.object({
   autoPlay: z.boolean(),
   autoReadDetail: z.boolean(),
   studySounds: z.boolean(),
+  studySpeed: z.number().refine((v) => [1, 1.15, 1.25, 1.4].includes(v)).default(1.15),
   theme: z.enum(["system", "light", "dark"]),
   listMode: z.enum(["both", "en", "zh"]),
   /** 词条资料来源：auto 按厂商顺序取第一家有资料的；指定厂商没有资料时用词典兜底 */
@@ -45,14 +46,14 @@ export const SettingsSchema = z.object({
   /** 新词学完追加一轮整组听音默写 */
   spellAfterLearn: z.boolean().default(true),
 });
-export type UserSettings = z.infer<typeof SettingsSchema>;
+export type UserSettings = Omit<z.infer<typeof SettingsSchema>, "studySpeed"> & { studySpeed?: number };
 
 export async function defaultSettings(): Promise<UserSettings> {
   return {
     newWords: await getConfigInt("study.default_new_words"),
     reviewLimit: await getConfigInt("study.default_review_limit"),
     order: "review-first", newOrder: "random", accent: "us", voice: "female", exSpeaker: "right",
-    autoPlay: true, autoReadDetail: true, studySounds: true, theme: "system", listMode: "both", aiProvider: "auto",
+    autoPlay: true, autoReadDetail: true, studySounds: true, studySpeed: 1.15, theme: "system", listMode: "both", aiProvider: "auto",
     runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "", spellAfterLearn: true,
   };
 }

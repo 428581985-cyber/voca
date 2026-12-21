@@ -19,6 +19,7 @@ export const POST = withUser(async (req, _ctx, user) => {
     lapsed: z.boolean().optional(),
     // 强输出证据（如听音拼写一次过）：映射为 FSRS Rating.Easy
     easy: z.boolean().optional(),
+    hard: z.boolean().optional(),
     practice: z.boolean().optional(),
     practiceRated: z.boolean().optional(),
     offlineBaseReps: z.number().int().min(0).optional(),
@@ -27,6 +28,6 @@ export const POST = withUser(async (req, _ctx, user) => {
   const scope = await scopeOfBook(user.id, body.wordbookId);
   const r = body.practice
     ? await ratePractice(user.id, body.wordId, body.result === "know", today, body.clientTs!, scope)
-    : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false, body.offlineBaseReps, body.easy ?? false);
+    : await rateWord(user.id, body.wordId, body.result, today, body.clientTs, body.source ?? "study", body.preview ?? false, scope, body.lapsed ?? false, body.practiceRated ?? false, body.offlineBaseReps, body.easy ?? false, body.hard ?? false);
   return ok({ ...r, wordId: body.wordId, scope, labels: rateLabels(r.progress, await schedulerOptions(), today) });
 });

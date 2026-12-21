@@ -31,7 +31,7 @@ export const DEFAULT_RETENTION = 0.9;
 export const DEFAULT_MASTER_INTERVAL = 60;
 
 /** 可在 system_config 调的参数：目标保持率、已掌握阈值、个性化权重（官方优化器拟合的 w 数组）；lapsed 表示本轮曾答错；easy 表示拼写一次过等强输出证据 */
-export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean; easy?: boolean };
+export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean; easy?: boolean; hard?: boolean };
 
 export interface RateOutcome {
   progress: ProgressState;
@@ -94,7 +94,7 @@ const requeuedToday = (p: ProgressState, today: string) =>
  */
 function goodStep(p: ProgressState, today: string, o: SchedulerOptions) {
   const f = engine(o);
-  const rating = o.easy ? Rating.Easy : Rating.Good;
+  const rating = o.easy ? Rating.Easy : o.hard ? Rating.Hard : Rating.Good;
   const c = f.next(toCard(p, today), dayOf(today), rating).card;
   let stability = c.stability;
   let interval = Math.max(1, c.scheduled_days);
@@ -125,7 +125,7 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
   switch (result) {
     case "know": {
       if (o.lapsed) {
-        // 本轮学习/复习中曾答错，但已完成全部 4 轮巩固：按艾宾浩斯隔天（+1 天）开始首次复习，不安排在当天重复出现
+        // 本轮学习/复习中曾答错，已完成本组巩固：按艾宾浩斯隔天（+1 天）开始首次复习，不安排在当天重复出现
         const f = engine(o);
         const c = f.next(toCard(p, today), now, Rating.Again).card;
         const stability = Math.max(c.stability, f.parameters.w[1]);
@@ -144,9 +144,9 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
     }
     case "fuzzy": {
       const c = engine(o).next(toCard(p, today), now, Rating.Again).card;
-      const n = shortInterval(p) ? 0 : Math.max(1, c.scheduled_days);
+      const n = shortInterval(p) ? 0 : 1;
       return {
-        // interval 与 dueDate 必须一致：当日重排时写 0 / 今天，否则写模型安排的天数（审计 F029）
+        // interval 与 dueDate 必须一致：当日重排时写 0 / 今天，否则固定写 1 天（审计 F029）
         progress: { interval: n, stability: c.stability, difficulty: c.difficulty, ...counters(p, c, true), status: "learning", dueDate: addDays(today, n), lastReview: today },
         nextInterval: n, requeueToday: n === 0, becameMastered: false,
       };
@@ -177,9 +177,8 @@ export function doneTodayIds(logs: Array<{ wordId: string; result: RateResult }>
 /** 打分按钮上预先显示的文案（按今天计算，迟到的复习会体现在天数里） */
 export function rateLabels(p: ProgressState, o: SchedulerOptions = {}, today = todayUtc()): { know: string; fuzzy: string } {
   const master = o.masterInterval ?? DEFAULT_MASTER_INTERVAL;
-  const f = engine(o), now = dayOf(today);
   const good = goodStep(p, today, o).interval;
-  const again = shortInterval(p) ? 0 : Math.max(1, f.next(toCard(p, today), now, Rating.Again).card.scheduled_days);
+  const again = shortInterval(p) ? 0 : 1;
   return { know: good >= master ? "已掌握" : `${good} 天后`, fuzzy: again ? `${again} 天后` : "今日再见" };
 }
 

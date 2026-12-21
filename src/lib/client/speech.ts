@@ -35,6 +35,10 @@ const blobCache = new Map<string, string>();
 const blobInflight = new Map<string, Promise<string | null>>();
 let lastAccent: "us" | "uk" = "us";
 let current: HTMLAudioElement | null = null;
+let speechRate = 1.15;
+export function setSpeechRate(rate: number) {
+  speechRate = Number.isFinite(rate) ? Math.min(1.6, Math.max(0.8, rate)) : 1.15;
+}
 /** 每次发起朗读递增；异步链路里发现序号变了就放弃，避免旧的朗读盖住新的 */
 let seq = 0;
 /** 独占的长播放（跑步模式）：这里任何一次朗读开始前先让它暂停，两路声音不叠在一起；只停朗读（stopSpeaking）不碰它 */
@@ -89,6 +93,8 @@ function begin(): number { stopAll(); exclusive?.(); return ++seq; }
 function playBlob(blobUrl: string): Promise<Outcome> {
   return new Promise((resolve) => {
     const a = new Audio(blobUrl);
+    a.playbackRate = speechRate;
+    if ("preservesPitch" in a) a.preservesPitch = true;
     current = a;
     let done = false;
     const finish = (o: Outcome) => {
@@ -150,7 +156,7 @@ function tts(text: string, key: VoiceKey, rate: number, zh = false): Promise<Out
       const u = new SpeechSynthesisUtterance(text);
       const v = zh ? pickZhVoice() : pickVoice(key);
       if (v) { u.voice = v; u.lang = v.lang; } else u.lang = zh ? "zh-CN" : key.startsWith("uk") ? "en-GB" : "en-US";
-      u.rate = rate;
+      u.rate = rate * speechRate;
       let settled = false;
       const done = (o: Outcome) => { if (settled) return; settled = true; resolve(o); };
       u.onend = () => done("ended");
@@ -174,7 +180,8 @@ async function speak(kind: Kind, text: string, key: VoiceKey, my: number): Promi
   const accent: "us" | "uk" = key.startsWith("uk") ? "uk" : "us";
   lastAccent = accent;
   if (kind !== "definition") {
-    const blobUrl = await loadBlobUrl(ttsApiUrl(kind, text, key));
+    const url = ttsApiUrl(kind, text, key);
+    const blobUrl = blobCache.get(url) ?? await loadBlobUrl(url);
     if (my !== seq) return "stopped";
     if (blobUrl) {
       const r = await playBlob(blobUrl);
@@ -182,7 +189,7 @@ async function speak(kind: Kind, text: string, key: VoiceKey, my: number): Promi
       if (my !== seq) return "stopped";
     }
   }
-  return tts(text, key, kind === "word" ? 0.92 : 0.96, kind === "definition");
+  return tts(text, key, 1, kind === "definition");
 }
 
 /**
@@ -218,7 +225,7 @@ export async function speakSequence(
   word: string,
   sentences: string[],
   key: VoiceKey,
-  gapMs = 350,
+  gapMs = 150,
   hooks?: { onSentenceStart?: () => void; onSentenceEnd?: () => void },
 ) {
   // 自动朗读同样参与同词防抖：卡片出现时自动读一次，用户马上点音标不会再叠一遍

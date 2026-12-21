@@ -96,6 +96,7 @@ export default function SettingsPage() {
 
             <div className="section-title">发音与音效</div>
             <div className="list edge">
+              <div className="row setting"><div className="main"><div className="title">学习朗读语速</div></div><div className="ctl"><Seg value={String(s.studySpeed ?? 1.15)} options={[["1", "1.0x"], ["1.15", "1.15x"], ["1.25", "1.25x"], ["1.4", "1.4x"]]} onChange={(v) => save({ studySpeed: Number(v) })} /></div></div>
               <div className="row setting"><div className="main"><div className="title">出现单词时自动发音</div></div><div className="ctl"><Switch checked={s.autoPlay} onChange={(v) => save({ autoPlay: v })} /></div></div>
               <div className="row setting"><div className="main"><div className="title">查词时自动发音</div></div><div className="ctl"><Switch checked={s.autoReadDetail} onChange={(v) => save({ autoReadDetail: v })} /></div></div>
               <div className="row setting">

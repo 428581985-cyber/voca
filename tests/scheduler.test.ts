@@ -99,8 +99,21 @@ describe("FSRS 调度", () => {
     expect(f.requeueToday).toBe(false);
     expect(f.progress.lapses).toBe(mature.lapses + 1);
     expect(f.progress.stability!).toBeLessThan(mature.stability!);
+    expect(f.progress.interval).toBe(1);
     expect(f.progress.interval).toBeLessThan(k.progress.interval);
+    expect(rateLabels(mature, {}, day).fuzzy).toBe("1 \u5929\u540e");
     expect(f.progress.dueDate).toBe(addDays(day, f.progress.interval));
+  });
+  it("hinted recall uses Hard; Easy takes priority and lapses stay tomorrow", () => {
+    const p = knowUntilMastered({ masterInterval: 1000 }, 3).p;
+    const day = p.dueDate!;
+    const hard = applyRating(p, "know", day, { hard: true, masterInterval: 1000 });
+    const good = applyRating(p, "know", day, { masterInterval: 1000 });
+    expect(hard.progress.interval).toBeGreaterThanOrEqual(1);
+    expect(hard.progress.interval).toBeLessThan(good.progress.interval);
+    expect(hard.progress.stability!).toBeLessThan(good.progress.stability!);
+    expect(applyRating(p, "know", day, { easy: true, hard: true })).toEqual(applyRating(p, "know", day, { easy: true }));
+    expect(applyRating(p, "know", day, { lapsed: true, hard: true }).progress.interval).toBe(1);
   });
   it("迟到的复习按实际间隔给信用：晚 20 天再认识，下次间隔更长", () => {
     const p = knowUntilMastered({ masterInterval: 1000 }, 3).p;
