@@ -1225,6 +1225,164 @@ export async function removeFromWordbook(userId: string, wordbookId: string, wor
 
 export const wordbookInclude = Prisma.validator<Prisma.WordbookDefaultArgs>()({ select: { id: true, name: true, type: true, wordCount: true, createdAt: true } });
 
+export type SmartReviewTier = "due" | "today_new" | "consolidate";
+
+export type SmartReviewFeedItem = {
+  wordId: string;
+  spelling: string;
+  display: string;
+  phonetic: unknown;
+  def: string;
+  exEn: string;
+  exZh: string;
+  kind: "review";
+  difficulty: number;
+  lapses: number;
+  tier: SmartReviewTier;
+};
+
+/**
+ * 桌面任务栏三层 FSRS 智能复习出词引擎：
+ * Tier 1: 今日到期急词（按 1-R(t) 遗忘风险 + 专属难度 D + 遗忘次数综合加权）
+ * Tier 2: 到期清零后优先抽取当日新学/当日遗忘词（黄金巩固窗口，避开 10 分钟内刚背过的词）
+ * Tier 3: 其余在学词按 0.65*(1-R(t)) + 0.25*(D/10) + 0.02*min(lapses,5) 综合加权轮播
+ */
+export async function buildSmartReviewFeed(userId: string, today: string, limit = 50): Promise<{
+  freeReview: boolean;
+  reviewCount: number;
+  newCount: number;
+  items: SmartReviewFeedItem[];
+}> {
+  const scope = GLOBAL_SCOPE;
+  const todayDate = toDate(today)!;
+  const [settings, dueRows, todayLogs, learnStats] = await Promise.all([
+    getSettings(userId),
+    prisma.userWordProgress.findMany({
+      where: { userId, scope, status: "learning", dueDate: { lte: todayDate } },
+      include: { word: { include: AI_CARD_SELECT } },
+    }),
+    prisma.studyLog.findMany({
+      where: { userId, scope, studyDate: todayDate, result: { in: ["know", "fuzzy"] } },
+      select: { wordId: true, result: true, studiedAt: true },
+      orderBy: { studiedAt: "asc" },
+    }),
+    buildTodayQueue(userId, today, { mode: "learn", statsOnly: true }),
+  ]);
+
+  const newCount = learnStats.stats.newCount;
+  const mapRow = (row: (typeof dueRows)[number], tier: SmartReviewTier): SmartReviewFeedItem => {
+    const card = cardOf(row.word, settings.aiProvider);
+    const meanings = card.preview?.meanings ?? [];
+    const def = meanings
+      .slice(0, 3)
+      .map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 2).map((s) => s.zh).join("；")}`)
+      .filter(Boolean)
+      .join("  ");
+    const ex = card.preview?.examples?.[0];
+    return {
+      wordId: row.wordId,
+      spelling: row.word.spelling,
+      display: row.word.display ?? row.word.spelling,
+      phonetic: card.phonetic,
+      def,
+      exEn: ex?.en ?? "",
+      exZh: ex?.zh ?? "",
+      kind: "review",
+      difficulty: Number(Math.max(1, Math.min(10, row.difficulty || 5)).toFixed(1)),
+      lapses: row.lapses,
+      tier,
+    };
+  };
+
+  const scoreOf = (row: (typeof dueRows)[number], rWeight: number, dWeight: number) => {
+    const r = retrievability(toProgressState(row), {}, today) ?? 0;
+    const dNorm = Math.max(1, Math.min(10, row.difficulty || 5)) / 10;
+    const lBoost = Math.min(row.lapses, 5) * 0.02;
+    return (1 - r) * rWeight + dNorm * dWeight + lBoost;
+  };
+
+  // Tier 1: 今日到期急词
+  if (dueRows.length > 0) {
+    const sorted = [...dueRows].sort((a, b) => scoreOf(b, 0.75, 0.2) - scoreOf(a, 0.75, 0.2));
+    return {
+      freeReview: false,
+      reviewCount: dueRows.length,
+      newCount,
+      items: sorted.slice(0, limit).map((r) => mapRow(r, "due")),
+    };
+  }
+
+  // Tier 2 + Tier 3: 今日到期已清零，切入智能在学词巩固队列
+  const lastStudiedAt = new Map<string, number>();
+  const lapsedToday = new Set<string>();
+  for (const log of todayLogs) {
+    const ts = log.studiedAt.getTime();
+    const prev = lastStudiedAt.get(log.wordId) ?? 0;
+    if (ts > prev) lastStudiedAt.set(log.wordId, ts);
+    if (log.result === "fuzzy") lapsedToday.add(log.wordId);
+  }
+  const todayIds = [...lastStudiedAt.keys()];
+  const cooldownCutoff = Date.now() - 10 * 60 * 1000;
+
+  const [todayLearningRows, generalLearningRows] = await Promise.all([
+    todayIds.length
+      ? prisma.userWordProgress.findMany({
+          where: { userId, scope, status: "learning", wordId: { in: todayIds } },
+          include: { word: { include: AI_CARD_SELECT } },
+        })
+      : Promise.resolve([]),
+    prisma.userWordProgress.findMany({
+      where: { userId, scope, status: "learning" },
+      orderBy: [{ dueDate: "asc" }, { difficulty: "desc" }],
+      take: Math.max(limit * 3, 150),
+      include: { word: { include: AI_CARD_SELECT } },
+    }),
+  ]);
+
+  // Tier 2: 当日新学/忘词黄金巩固（优先避开 10 分钟内刚背过的词，较早学的词优先）
+  const tier2Cap = Math.min(15, Math.ceil(limit * 0.4));
+  const tier2Rows = todayLearningRows
+    .filter((r) => r.reps <= 2 || r.lapses > 0 || r.interval <= 1 || lapsedToday.has(r.wordId))
+    .sort((a, b) => {
+      const aCool = (lastStudiedAt.get(a.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
+      const bCool = (lastStudiedAt.get(b.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
+      if (aCool !== bCool) return aCool - bCool;
+      const aLap = lapsedToday.has(a.wordId) ? 1 : 0;
+      const bLap = lapsedToday.has(b.wordId) ? 1 : 0;
+      if (aLap !== bLap) return bLap - aLap;
+      const bd = b.difficulty ?? 5;
+      const ad = a.difficulty ?? 5;
+      if (Math.abs(bd - ad) >= 0.4) return bd - ad;
+      return (lastStudiedAt.get(a.wordId) ?? 0) - (lastStudiedAt.get(b.wordId) ?? 0);
+    })
+    .slice(0, tier2Cap);
+
+  const pickedIds = new Set(tier2Rows.map((r) => r.wordId));
+
+  // Tier 3: 其余在学词按遗忘风险 + 专属难度 + 遗忘次数综合加权
+  const tier3Rows = generalLearningRows
+    .filter((r) => !pickedIds.has(r.wordId))
+    .sort((a, b) => {
+      const aCool = (lastStudiedAt.get(a.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
+      const bCool = (lastStudiedAt.get(b.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
+      if (aCool !== bCool) return aCool - bCool;
+      return scoreOf(b, 0.65, 0.25) - scoreOf(a, 0.65, 0.25);
+    })
+    .slice(0, Math.max(0, limit - tier2Rows.length));
+
+  const items: SmartReviewFeedItem[] = [
+    ...tier2Rows.map((r) => mapRow(r, "today_new")),
+    ...tier3Rows.map((r) => mapRow(r, "consolidate")),
+  ];
+
+  return {
+    freeReview: items.length > 0,
+    reviewCount: 0,
+    newCount,
+    items,
+  };
+}
+
 /** 导出：词库、进度、备注、日志 */
 export async function exportUserData(userId: string) {
   const [user, wordbooks, progress, notes, logs, feedback, bookmarks, bookSettings, settings, currentId, practice] = await Promise.all([

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveToday } from "@/lib/dates";
 import { EXT_CORS, extJson, resolveExtUser } from "@/lib/my-words";
-import { buildRunList, buildTodayQueue, type RunSource } from "@/lib/study";
+import { buildRunList, buildSmartReviewFeed, buildTodayQueue, type RunSource } from "@/lib/study";
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: EXT_CORS });
@@ -29,6 +29,9 @@ type FeedWord = {
   exEn: string;
   exZh: string;
   kind: string;
+  difficulty?: number | null;
+  lapses?: number;
+  tier?: string;
 };
 
 /** 桌面任务栏词条 & 微背词拉取接口：支持 review/learn 真实学习队列、随看音源及 ?stream=1 NDJSON 流式返回 */
@@ -48,14 +51,28 @@ export async function GET(req: Request) {
   let newCount = 0;
   let freeReview = false;
 
-  if (rawSource === "review" || rawSource === "learn") {
-    let q = await buildTodayQueue(user.id, today, { mode: rawSource });
+  if (rawSource === "review") {
+    const smart = await buildSmartReviewFeed(user.id, today, limit);
+    reviewCount = smart.reviewCount;
+    newCount = smart.newCount;
+    freeReview = smart.freeReview;
+    mapped = smart.items.map((it) => ({
+      wordId: it.wordId,
+      spelling: it.spelling,
+      display: it.display,
+      phonetic: formatPhonetic(it.phonetic),
+      def: it.def,
+      exEn: it.exEn,
+      exZh: it.exZh,
+      kind: it.kind,
+      difficulty: it.difficulty,
+      lapses: it.lapses,
+      tier: it.tier,
+    }));
+  } else if (rawSource === "learn") {
+    const q = await buildTodayQueue(user.id, today, { mode: "learn" });
     reviewCount = q.stats.reviewCount;
     newCount = q.stats.newCount;
-    if (rawSource === "review" && q.items.length === 0) {
-      q = await buildTodayQueue(user.id, today, { mode: "review", free: true, poolSize: limit });
-      freeReview = q.items.length > 0;
-    }
     mapped = q.items.slice(0, limit).map((it) => {
       const meanings = it.preview?.meanings ?? [];
       const def = meanings
@@ -73,6 +90,9 @@ export async function GET(req: Request) {
         exEn: ex?.en ?? "",
         exZh: ex?.zh ?? "",
         kind: it.kind,
+        difficulty: it.progress?.reps && it.progress.difficulty != null ? Number(it.progress.difficulty.toFixed(1)) : null,
+        lapses: it.progress?.lapses ?? 0,
+        tier: "learn",
       };
     });
   } else {
