@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import { resolveToday } from "@/lib/dates";
 import { EXT_CORS, extJson, resolveExtUser } from "@/lib/my-words";
-import { buildRunList, type RunSource } from "@/lib/study";
+import { buildRunList, buildTodayQueue, type RunSource } from "@/lib/study";
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: EXT_CORS });
 }
 
-const SOURCES: RunSource[] = ["today", "done", "leech", "mywords"];
+type FeedSource = "review" | "learn" | RunSource;
+const RUN_SOURCES: RunSource[] = ["today", "done", "leech", "mywords"];
 
 function formatPhonetic(p: unknown): string {
   if (!p) return "";
@@ -19,47 +20,90 @@ function formatPhonetic(p: unknown): string {
   return "";
 }
 
-/** 桌面任务栏词条拉取接口：支持 ?stream=1 NDJSON 流式返回，首词秒出 */
+type FeedWord = {
+  wordId: string;
+  spelling: string;
+  display: string;
+  phonetic: string;
+  def: string;
+  exEn: string;
+  exZh: string;
+  kind: string;
+};
+
+/** 桌面任务栏词条 & 微背词拉取接口：支持 review/learn 真实学习队列、随看音源及 ?stream=1 NDJSON 流式返回 */
 export async function GET(req: Request) {
   const user = await resolveExtUser(req);
   if (!user) return extJson({ error: "invalid_token" }, 401);
 
   const sp = new URL(req.url).searchParams;
   const today = resolveToday(sp.get("date"));
-  const rawSource = sp.get("source") as RunSource | null;
-  const requested: RunSource = rawSource && SOURCES.includes(rawSource) ? rawSource : "today";
+  const rawSource = (sp.get("source") ?? "review") as FeedSource;
   const limit = Math.min(100, Math.max(10, Number(sp.get("limit")) || 50));
   const wantStream = sp.get("stream") === "1";
 
-  let usedSource: RunSource = requested;
-  let data = await buildRunList(user.id, today, limit, usedSource);
+  let usedSource: FeedSource = rawSource;
+  let mapped: FeedWord[] = [];
+  let reviewCount = 0;
+  let newCount = 0;
 
-  if (!data.words.length) {
-    const fallbacks: RunSource[] = (["today", "leech", "mywords", "done"] as RunSource[]).filter((s) => s !== requested);
-    for (const fb of fallbacks) {
-      const next = await buildRunList(user.id, today, limit, fb);
-      if (next.words.length) {
-        data = next;
-        usedSource = fb;
-        break;
+  if (rawSource === "review" || rawSource === "learn") {
+    const q = await buildTodayQueue(user.id, today, { mode: rawSource });
+    reviewCount = q.stats.reviewCount;
+    newCount = q.stats.newCount;
+    mapped = q.items.slice(0, limit).map((it) => {
+      const meanings = it.preview?.meanings ?? [];
+      const def = meanings
+        .slice(0, 3)
+        .map((m) => `${m.pos ? m.pos + " " : ""}${m.senses.slice(0, 2).map((s) => s.zh).join("；")}`)
+        .filter(Boolean)
+        .join("  ");
+      const ex = it.preview?.examples?.[0];
+      return {
+        wordId: it.wordId,
+        spelling: it.spelling,
+        display: it.display ?? it.spelling,
+        phonetic: formatPhonetic(it.phonetic),
+        def,
+        exEn: ex?.en ?? "",
+        exZh: ex?.zh ?? "",
+        kind: it.kind,
+      };
+    });
+  } else {
+    let runSrc: RunSource = RUN_SOURCES.includes(rawSource as RunSource) ? (rawSource as RunSource) : "today";
+    let data = await buildRunList(user.id, today, limit, runSrc);
+    if (!data.words.length) {
+      const fallbacks: RunSource[] = (["today", "leech", "mywords", "done"] as RunSource[]).filter((s) => s !== runSrc);
+      for (const fb of fallbacks) {
+        const next = await buildRunList(user.id, today, limit, fb);
+        if (next.words.length) {
+          data = next;
+          runSrc = fb;
+          break;
+        }
       }
     }
+    usedSource = runSrc;
+    mapped = data.words.map((w) => ({
+      wordId: w.wordId,
+      spelling: w.spelling,
+      display: w.display ?? w.spelling,
+      phonetic: formatPhonetic(w.phonetic),
+      def: w.def ?? "",
+      exEn: w.examples?.[0]?.en ?? "",
+      exZh: w.examples?.[0]?.zh ?? "",
+      kind: w.kind,
+    }));
   }
 
-  const mapped = data.words.map((w) => ({
-    wordId: w.wordId,
-    spelling: w.spelling,
-    display: w.display ?? w.spelling,
-    phonetic: formatPhonetic(w.phonetic),
-    def: w.def ?? "",
-    kind: w.kind,
-  }));
+  const meta = { meta: true, source: usedSource, requested: rawSource, total: mapped.length, reviewCount, newCount };
 
   if (wantStream) {
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
-        controller.enqueue(encoder.encode(JSON.stringify({ meta: true, source: usedSource, requested, total: mapped.length }) + "\n"));
+        controller.enqueue(encoder.encode(JSON.stringify(meta) + "\n"));
         for (const w of mapped) {
           controller.enqueue(encoder.encode(JSON.stringify(w) + "\n"));
         }
@@ -78,8 +122,10 @@ export async function GET(req: Request) {
 
   return extJson({
     source: usedSource,
-    requested,
+    requested: rawSource,
     total: mapped.length,
+    reviewCount,
+    newCount,
     words: mapped,
   });
 }
