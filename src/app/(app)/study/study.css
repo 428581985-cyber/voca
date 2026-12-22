@@ -18,10 +18,13 @@ body{overscroll-behavior:none}
 .bubei-back-arrow{font-size:26px;line-height:1;font-weight:300;margin-top:-2px}
 .study-top-actions{display:flex;align-items:center;gap:14px}
 .bubei-top-icon{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:30px;height:30px;
   border:0;background:transparent;color:var(--muted);
   font-size:15px;font-weight:500;cursor:pointer;padding:4px 6px;border-radius:8px;
   transition:color .15s,background .15s;
 }
+.bubei-top-icon svg{width:17px;height:17px;flex:none}
 .bubei-top-icon:hover:not(:disabled){color:var(--text);background:rgba(255,255,255,.06)}
 .bubei-top-icon:disabled{opacity:.3;cursor:default}
 .bubei-top-star{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0}
