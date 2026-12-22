@@ -194,8 +194,10 @@ function Study({ sk, userId, mode, extra, free }: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickSpellOpen, setQuickSpellOpen] = useState(false);
   const [quickSpellSeq, setQuickSpellSeq] = useState(0);
+  const [gestureHint, setGestureHint] = useState<{ dir: "down" | "right"; progress: number; ready: boolean } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const gestureRef = useRef<{ x: number; y: number; scrollTop: number; blockRight: boolean } | null>(null);
+  const studyRootRef = useRef<HTMLDivElement>(null);
+  const gestureRef = useRef<{ x: number; y: number; scrollTop: number; blockRight: boolean; lock: "down" | "right" | null; ready: boolean } | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
@@ -1207,6 +1209,20 @@ function Study({ sk, userId, mode, extra, free }: {
     setQuickSpellOpen(true);
   }, [cur, busy, inGroupSpell, mode, screen]);
 
+  // 学习页挂载期间关闭浏览器原生下拉刷新，避免与「下滑查词」手势冲突
+  useEffect(() => {
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtml = html.style.overscrollBehaviorY;
+    const prevBody = body.style.overscrollBehaviorY;
+    html.style.overscrollBehaviorY = "contain";
+    body.style.overscrollBehaviorY = "contain";
+    return () => {
+      html.style.overscrollBehaviorY = prevHtml;
+      body.style.overscrollBehaviorY = prevBody;
+    };
+  }, []);
+
   const onStudyTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length !== 1 || searchOpen || quickSpellOpen || document.querySelector("#peek, .modal-backdrop.open")) {
       gestureRef.current = null;
@@ -1217,7 +1233,7 @@ function Study({ sk, userId, mode, extra, free }: {
       gestureRef.current = null;
       return;
     }
-    let scrollTop = 0;
+    let scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
     let node: HTMLElement | null = target;
     while (node && node !== e.currentTarget) {
       if (node.scrollHeight > node.clientHeight + 2) {
@@ -1234,23 +1250,69 @@ function Study({ sk, userId, mode, extra, free }: {
       y: t.clientY,
       scrollTop,
       blockRight: !!target.closest(".bubei-sub-card, .tabs"),
+      lock: null,
+      ready: false,
     };
   }, [searchOpen, quickSpellOpen]);
+
+  // 非被动 touchmove：在顶部下滑或右滑时主动拦截浏览器默认下拉刷新/回弹，并更新跟手反馈动画
+  useEffect(() => {
+    const el = studyRootRef.current;
+    if (!el) return;
+    const THRESHOLD = 72;
+    const onMove = (e: TouchEvent) => {
+      const g = gestureRef.current;
+      if (!g || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - g.x;
+      const dy = t.clientY - g.y;
+      if (!g.lock) {
+        if (Math.hypot(dx, dy) < 12) return;
+        if (g.scrollTop <= 2 && dy > 0 && dy > Math.abs(dx) * 1.3) {
+          g.lock = "down";
+        } else if (!g.blockRight && dx > 0 && dx > Math.abs(dy) * 1.3) {
+          g.lock = "right";
+        } else {
+          gestureRef.current = null;
+          setGestureHint(null);
+          return;
+        }
+      }
+      if (g.lock === "down") {
+        if (dy <= 0) { setGestureHint(null); g.ready = false; return; }
+        e.preventDefault();
+        const ready = dy >= THRESHOLD;
+        g.ready = ready;
+        setGestureHint({ dir: "down", progress: Math.min(1, dy / THRESHOLD), ready });
+      } else if (g.lock === "right") {
+        if (dx <= 0) { setGestureHint(null); g.ready = false; return; }
+        e.preventDefault();
+        const ready = dx >= THRESHOLD;
+        g.ready = ready;
+        setGestureHint({ dir: "right", progress: Math.min(1, dx / THRESHOLD), ready });
+      }
+    };
+    const onCancel = () => {
+      gestureRef.current = null;
+      setGestureHint(null);
+    };
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchcancel", onCancel);
+    return () => {
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchcancel", onCancel);
+    };
+  }, [status]);
 
   const onStudyTouchEnd = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
     const g = gestureRef.current;
     gestureRef.current = null;
+    setGestureHint(null);
     if (!g || e.changedTouches.length !== 1) return;
-    const t = e.changedTouches[0];
-    const dx = t.clientX - g.x;
-    const dy = t.clientY - g.y;
-    // 手指从上往下滑：打开快捷查词（仅在滚动容器处于顶部时触发）
-    if (g.scrollTop <= 2 && dy >= 72 && dy > Math.abs(dx) * 1.45) {
+    if (!g.ready) return;
+    if (g.lock === "down") {
       openWordSearch();
-      return;
-    }
-    // 手指从左往右滑：打开当前词快速拼写（避开详情 Tab 横滑区）
-    if (!g.blockRight && dx >= 72 && dx > Math.abs(dy) * 1.45) {
+    } else if (g.lock === "right") {
       openQuickSpell();
     }
   }, [openWordSearch, openQuickSpell]);
@@ -1317,7 +1379,35 @@ function Study({ sk, userId, mode, extra, free }: {
       : (answerOutcome === "pass" ? 4 : 0);
 
   return (
-    <div onTouchStart={onStudyTouchStart} onTouchEnd={onStudyTouchEnd}>
+    <div ref={studyRootRef} className="study-gesture-root" onTouchStart={onStudyTouchStart} onTouchEnd={onStudyTouchEnd}>
+      {gestureHint && (
+        <div
+          className={`study-gesture-pill ${gestureHint.dir}${gestureHint.ready ? " ready" : ""}`}
+          style={{
+            opacity: Math.min(1, 0.25 + gestureHint.progress * 0.75),
+            transform:
+              gestureHint.dir === "down"
+                ? `translate(-50%, ${Math.round(gestureHint.progress * 26)}px) scale(${gestureHint.ready ? 1.04 : 0.94 + gestureHint.progress * 0.06})`
+                : `translate(${Math.round(gestureHint.progress * 22)}px, -50%) scale(${gestureHint.ready ? 1.04 : 0.94 + gestureHint.progress * 0.06})`,
+          }}
+          aria-live="polite"
+        >
+          {gestureHint.dir === "down" ? (
+            <>
+              <IconSearch />
+              <span>{gestureHint.ready ? "松手查词" : "下拉查词"}</span>
+            </>
+          ) : (
+            <>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+              <span>{gestureHint.ready ? "松手拼写" : "右滑拼写"}</span>
+            </>
+          )}
+        </div>
+      )}
       <div className="study-top">
         <Link className="bubei-back-count" href="/home" aria-label="退出学习" title="返回首页">
           <span className="bubei-back-arrow">‹</span>

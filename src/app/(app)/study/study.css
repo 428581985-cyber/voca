@@ -584,6 +584,57 @@ body{overscroll-behavior:none}
 }
 
 /* 快速拼写浮层（顶栏按钮 / 右滑 / 快捷键 S） */
+.study-gesture-root{
+  overscroll-behavior-y:contain;
+}
+.study-gesture-pill{
+  position:fixed;
+  z-index:65;
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:8px 14px;
+  border-radius:999px;
+  border:1px solid rgba(255,255,255,.14);
+  background:rgba(22,25,34,.88);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  color:var(--text);
+  font-size:13px;
+  font-weight:500;
+  pointer-events:none;
+  box-shadow:0 10px 28px rgba(0,0,0,.38);
+  transition:color .16s ease,border-color .16s ease,background .16s ease;
+}
+.study-gesture-pill svg{width:15px;height:15px;flex:none}
+.study-gesture-pill.down{
+  top:calc(12px + env(safe-area-inset-top));
+  left:50%;
+}
+.study-gesture-pill.right{
+  top:50%;
+  left:10px;
+}
+.study-gesture-pill.ready{
+  color:#7ce0c3;
+  border-color:rgba(77,184,156,.5);
+  background:rgba(20,42,38,.92);
+}
+:root[data-bg="paper"] .study-gesture-pill{
+  background:rgba(255,255,255,.92);
+  border-color:rgba(31,35,40,.12);
+  color:#1f2328;
+  box-shadow:0 10px 24px rgba(31,35,40,.12);
+}
+:root[data-bg="paper"] .study-gesture-pill.ready{
+  color:#0b6b53;
+  border-color:rgba(5,150,105,.38);
+  background:rgba(236,253,245,.96);
+}
+@keyframes quick-spell-fade-in{
+  from{opacity:0;transform:translateY(8px)}
+  to{opacity:1;transform:translateY(0)}
+}
 .quick-spell-overlay{
   position:fixed;
   inset:0;
@@ -592,6 +643,7 @@ body{overscroll-behavior:none}
   display:flex;
   flex-direction:column;
   padding-top:env(safe-area-inset-top);
+  animation:quick-spell-fade-in .18s cubic-bezier(.22,1,.36,1) both;
 }
 .quick-spell-top{
   height:50px;

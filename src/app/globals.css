@@ -183,7 +183,8 @@ p{margin:0 0 10px}
   .search-btn:hover{background:var(--bg);border-color:transparent}
   .search-btn .label{display:none}
 }
-.search-backdrop{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:10vh 16px 16px;background:rgba(10,12,18,.5);backdrop-filter:blur(2px)}
+@keyframes search-fade-in{from{opacity:0}to{opacity:1}}
+.search-backdrop{position:fixed;inset:0;z-index:70;display:flex;align-items:flex-start;justify-content:center;padding:10vh 16px 16px;background:rgba(10,12,18,.5);backdrop-filter:blur(2px);animation:search-fade-in .16s ease-out both}
 .search-panel{width:100%;max-width:560px;max-height:min(70vh,560px);max-height:min(70dvh,560px);display:flex;flex-direction:column;background:var(--card-solid);border:1px solid var(--border-strong);border-radius:20px;box-shadow:var(--shadow-lg);overflow:hidden;animation:pop .18s ease-out}
 .search-bar{flex:none;display:flex;align-items:center;gap:6px;height:54px;padding:0 6px 0 16px;border-bottom:1px solid var(--border)}
 .search-bar>svg{flex:none;width:18px;height:18px;color:var(--faint)}
