@@ -1,5 +1,6 @@
 "use client";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import WordDetail from "@/components/WordDetail";
@@ -7,8 +8,9 @@ import DifficultyBadge from "@/components/DifficultyBadge";
 import SyncBadge from "@/components/SyncBadge";
 import WordTokens, { PickCtx } from "@/components/WordTokens";
 import WordPeek from "@/components/WordPeek";
+import { SearchPanel } from "@/components/WordSearch";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
-import { IconSpeaker, IconTap } from "@/components/Icons";
+import { IconSearch, IconSpeaker, IconTap } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { api, localToday } from "@/lib/client/api";
 import { invalidateSwr } from "@/lib/client/swr-store";
@@ -189,6 +191,11 @@ function Study({ sk, userId, mode, extra, free }: {
   const [screen, setScreen] = useState<"front" | "answer">("front");
   const [answerHard, setAnswerHard] = useState(false);
   const [answerOutcome, setAnswerOutcome] = useState<AnswerOutcome>("pass");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [quickSpellOpen, setQuickSpellOpen] = useState(false);
+  const [quickSpellSeq, setQuickSpellSeq] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const gestureRef = useRef<{ x: number; y: number; scrollTop: number; blockRight: boolean } | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "empty" | "nobook" | "error">("loading");
   const [detailErr, setDetailErr] = useState("");
@@ -1184,9 +1191,79 @@ function Study({ sk, userId, mode, extra, free }: {
     }
   }, [cur, busy, screen, showAnswer, confirmAnswer, sound]);
 
+  const openWordSearch = useCallback(() => {
+    if (searchOpen) return;
+    setQuickSpellOpen(false);
+    flushSync(() => setSearchOpen(true));
+    searchInputRef.current?.focus();
+  }, [searchOpen]);
+
+  const openQuickSpell = useCallback(() => {
+    if (!cur || busy) return;
+    const activeTask = inGroupSpell ? "spell" : taskOf(cur, mode === "leech");
+    if (screen === "front" && activeTask === "spell") return;
+    setSearchOpen(false);
+    setQuickSpellSeq((n) => n + 1);
+    setQuickSpellOpen(true);
+  }, [cur, busy, inGroupSpell, mode, screen]);
+
+  const onStudyTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || searchOpen || quickSpellOpen || document.querySelector("#peek, .modal-backdrop.open")) {
+      gestureRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (!target || target.closest("input, textarea, select, button, a, .search-panel, .peek")) {
+      gestureRef.current = null;
+      return;
+    }
+    let scrollTop = 0;
+    let node: HTMLElement | null = target;
+    while (node && node !== e.currentTarget) {
+      if (node.scrollHeight > node.clientHeight + 2) {
+        const oy = window.getComputedStyle(node).overflowY;
+        if (oy === "auto" || oy === "scroll") {
+          scrollTop = Math.max(scrollTop, node.scrollTop);
+        }
+      }
+      node = node.parentElement;
+    }
+    const t = e.touches[0];
+    gestureRef.current = {
+      x: t.clientX,
+      y: t.clientY,
+      scrollTop,
+      blockRight: !!target.closest(".bubei-sub-card, .tabs"),
+    };
+  }, [searchOpen, quickSpellOpen]);
+
+  const onStudyTouchEnd = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    if (!g || e.changedTouches.length !== 1) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - g.x;
+    const dy = t.clientY - g.y;
+    // 手指从上往下滑：打开快捷查词（仅在滚动容器处于顶部时触发）
+    if (g.scrollTop <= 2 && dy >= 72 && dy > Math.abs(dx) * 1.45) {
+      openWordSearch();
+      return;
+    }
+    // 手指从左往右滑：打开当前词快速拼写（避开详情 Tab 横滑区）
+    if (!g.blockRight && dx >= 72 && dx > Math.abs(dy) * 1.45) {
+      openQuickSpell();
+    }
+  }, [openWordSearch, openQuickSpell]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || isEditingTarget(e.target) || document.querySelector(".modal-backdrop.open")) return;
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === "Escape" && quickSpellOpen) {
+        e.preventDefault();
+        setQuickSpellOpen(false);
+        return;
+      }
+      if (searchOpen || quickSpellOpen || isEditingTarget(e.target) || document.querySelector(".modal-backdrop.open")) return;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !e.repeat && (e.code === "KeyZ" || e.key.toLowerCase() === "z")) {
         if (!canUndo) return;
         e.preventDefault();
@@ -1197,6 +1274,16 @@ function Study({ sk, userId, mode, extra, free }: {
       }
       if (e.altKey || e.ctrlKey || e.metaKey) return;
       const k = e.key.toLowerCase();
+      if ((k === "f" || e.key === "/") && !e.repeat) {
+        e.preventDefault();
+        openWordSearch();
+        return;
+      }
+      if (k === "s" && cur && !busy && !e.repeat) {
+        e.preventDefault();
+        openQuickSpell();
+        return;
+      }
       if (k === "r" && cur) { e.preventDefault(); speakWord(cur.spelling, voiceKeyOf(settings.accent, settings.voice)); return; }
       if (e.key === "Delete" && cur && !busy) { e.preventDefault(); triggerMaster(); return; }
       if (screen === "answer" && !busy) {
@@ -1212,7 +1299,7 @@ function Study({ sk, userId, mode, extra, free }: {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, canUndo, settings.accent, settings.voice, markWrong]);
+  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, canUndo, settings.accent, settings.voice, markWrong, searchOpen, quickSpellOpen, openWordSearch, openQuickSpell]);
 
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
@@ -1230,7 +1317,7 @@ function Study({ sk, userId, mode, extra, free }: {
       : (answerOutcome === "pass" ? 4 : 0);
 
   return (
-    <>
+    <div onTouchStart={onStudyTouchStart} onTouchEnd={onStudyTouchEnd}>
       <div className="study-top">
         <Link className="bubei-back-count" href="/home" aria-label="退出学习" title="返回首页">
           <span className="bubei-back-arrow">‹</span>
@@ -1252,6 +1339,32 @@ function Study({ sk, userId, mode, extra, free }: {
         )}
         <div className="study-top-actions">
           <SyncBadge />
+          <button
+            type="button"
+            className="bubei-top-icon"
+            title="快捷查词（快捷键 F / /，手势：下滑）"
+            aria-keyshortcuts="F /"
+            aria-label="快捷查词"
+            onClick={openWordSearch}
+          >
+            <IconSearch />
+          </button>
+          {!(screen === "front" && task === "spell") && (
+            <button
+              type="button"
+              className="bubei-top-icon"
+              title="快速拼写（快捷键 S，手势：右滑）"
+              aria-keyshortcuts="S"
+              aria-label="快速拼写"
+              disabled={busy}
+              onClick={openQuickSpell}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </button>
+          )}
           {!inGroupSpell && canUndo && (
             <button
               type="button"
@@ -1408,7 +1521,39 @@ function Study({ sk, userId, mode, extra, free }: {
           )}
         </div>
       )}
-    </>
+      {searchOpen && (
+        <SearchPanel
+          mode="app"
+          ai={settings.aiProvider}
+          inputRef={searchInputRef}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+      {quickSpellOpen && (
+        <div className="quick-spell-overlay" role="dialog" aria-modal="true" aria-label="快速拼写">
+          <div className="quick-spell-top">
+            <span className="quick-spell-title">快速拼写</span>
+            <button
+              type="button"
+              className="bubei-top-icon"
+              style={{ width: "auto", padding: "4px 12px", fontSize: 13 }}
+              onClick={() => setQuickSpellOpen(false)}
+            >关闭</button>
+          </div>
+          <SpellCard
+            key={`quick-spell-${cur.wordId}-${quickSpellSeq}`}
+            sound={sound}
+            roundKey={`quick-${cur.wordId}-${quickSpellSeq}`}
+            item={displayItem ?? cur}
+            accent={settings.accent}
+            voice={settings.voice}
+            hintZh={frontHintZh || currentDetail?.view.core || ""}
+            onAdvance={() => setQuickSpellOpen(false)}
+            onInspectDetail={() => setQuickSpellOpen(false)}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

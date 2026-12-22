@@ -40,7 +40,7 @@ export default function WordSearch({ mode, ai = "auto" }: { mode: Mode; ai?: AiP
   );
 }
 
-function SearchPanel({ mode, ai, inputRef, onClose }: { mode: Mode; ai: AiPreference; inputRef: React.RefObject<HTMLInputElement | null>; onClose: () => void }) {
+export function SearchPanel({ mode, ai, inputRef, onClose }: { mode: Mode; ai: AiPreference; inputRef: React.RefObject<HTMLInputElement | null>; onClose: () => void }) {
   const router = useRouter();
   const overlay = useWordOverlay();
   const [text, setText] = useState("");
