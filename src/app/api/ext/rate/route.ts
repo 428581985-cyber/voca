@@ -58,10 +58,16 @@ export async function POST(req: Request) {
         ? "明天复习"
         : `${res.nextInterval} 天后复习`;
 
+  const difficulty =
+    res.progress?.difficulty != null
+      ? Number(Math.max(1, Math.min(10, res.progress.difficulty)).toFixed(1))
+      : null;
+
   return extJson({
     ok: true,
     wordId,
     nextInterval: res.nextInterval,
     reviewLabel,
+    difficulty,
   });
 }
