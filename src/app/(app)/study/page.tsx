@@ -21,7 +21,7 @@ import { navigateStudy } from "@/lib/client/offline";
 import { playStudySound, type StudySound } from "@/lib/client/study-sounds";
 import { setSpeechRate, preloadAudio, speakSequence, speakSentence, speakWord, stopSpeaking, voiceKeyOf } from "@/lib/client/speech";
 import type { ChoiceOption, WordDetail as Detail, QueueItem } from "@/lib/study";
-import { NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
+import { applyRating, NEW_PROGRESS, type ProgressState, type RateResult } from "@/lib/scheduler";
 import { practiceDifficulty, correctPracticeDifficulty, INITIAL_DIFFICULTY, reviewTask } from "@/lib/study-practice";
 import { reconcileReviewGroup } from "@/lib/study-group";
 import "./study.css";
@@ -788,8 +788,18 @@ function Study({ sk, userId, mode, extra, free }: {
   // Front and answer use the same saved progress, matched to the current word.
   const currentDetail = cur && detail?.id === cur.wordId && detail.spelling === cur.spelling ? detail : null;
   const ratingBase = cur ? progressForItem(cur, currentDetail) : NEW_PROGRESS;
+  const previewDifficulty =
+    screen === "answer" && cur && ratingBase.difficulty != null && answerOutcome !== "master"
+      ? applyRating(ratingBase, answerOutcome === "fail" ? "fuzzy" : "know", localToday(), {
+          lapsed: !!cur.lapsed,
+          easy: answerOutcome === "pass" && taskOf(cur) === "spell",
+          hard: answerOutcome === "pass" && answerHard && !cur.lapsed,
+        }).progress.difficulty
+      : ratingBase.difficulty;
   const displayItem = cur ? { ...cur, progress: ratingBase } : cur;
-  const shownDetail = currentDetail ? { ...currentDetail, progress: ratingBase } : null;
+  const shownDetail = currentDetail
+    ? { ...currentDetail, progress: { ...ratingBase, difficulty: previewDifficulty } }
+    : null;
 
   const goSummary = useCallback((finalPool: Item[], finalDone: number, finalGoal: number) => {
     if (!completedRef.current && finalDone > 0) sound("complete");
@@ -1363,6 +1373,7 @@ function Study({ sk, userId, mode, extra, free }: {
                 exFromTop={exFromTop}
                 autoPlayingEx={autoPlayingEx}
                 fromListen={task === "listen" || task === "blind"}
+                prevDifficulty={ratingBase.difficulty}
                 onNoteChange={(note) => { const d = { ...(cache.current.get(detail.spelling) ?? detail), note }; cache.current.set(d.spelling, d); setDetail((latest) => latest?.id === d.id ? { ...latest, note } : latest); }}
                 onReload={async () => { cache.current.delete(detail.spelling); const d = await fetchDetail(detail.spelling); if (alive.current && curRef.current?.spelling === d.spelling) setDetail(d); }}
               />

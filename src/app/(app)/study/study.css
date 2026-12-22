@@ -547,8 +547,38 @@ body{overscroll-behavior:none}
   border:1px solid rgba(240,163,94,.26);border-radius:999px;
   padding:2px 8px;margin-top:0;white-space:nowrap;
   font-variant-numeric:tabular-nums;
+  transition:color .28s ease,background .28s ease,border-color .28s ease;
 }
 .bubei-leech-pill.difficulty-normal{color:var(--muted);background:transparent;border-color:rgba(128,128,128,.25)}
+.bubei-leech-pill.diff-up{color:#f0a35e;background:rgba(240,163,94,.18);border-color:rgba(240,163,94,.42)}
+.bubei-leech-pill.diff-down{color:#4db89c;background:rgba(77,184,156,.16);border-color:rgba(77,184,156,.38)}
+.diff-num{display:inline-flex;align-items:center;line-height:1.15}
+.diff-reel{
+  display:inline-block;
+  height:1.15em;
+  line-height:1.15em;
+  overflow:hidden;
+  vertical-align:top;
+}
+.diff-reel-strip{
+  display:flex;
+  flex-direction:column;
+  line-height:1.15em;
+}
+.diff-reel-strip > span{height:1.15em;line-height:1.15em}
+.diff-roll-up{animation:diff-roll-up .42s cubic-bezier(.22,1,.36,1) forwards}
+.diff-roll-down{animation:diff-roll-down .42s cubic-bezier(.22,1,.36,1) forwards}
+@keyframes diff-roll-up{
+  from{transform:translateY(0)}
+  to{transform:translateY(-50%)}
+}
+@keyframes diff-roll-down{
+  from{transform:translateY(-50%)}
+  to{transform:translateY(0)}
+}
+@media (prefers-reduced-motion:reduce){
+  .diff-roll-up,.diff-roll-down{animation-duration:.001ms}
+}
 .bubei-top-undo{display:inline-flex!important;align-items:center;justify-content:center}
 .bubei-top-undo svg{width:16px;height:16px}
 .bubei-top-undo.pop{animation:undo-pop .25s ease}
