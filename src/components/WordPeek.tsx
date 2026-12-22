@@ -37,6 +37,7 @@ const dedupDefs = (defs: string[], max = 4) => {
 };
 const peekCache = new Map<string, Peek>();
 const peekInflight = new Map<string, Promise<Peek>>();
+const collectedCache = new Set<string>();
 
 export function fetchPeek(word: string): Promise<Peek> {
   const key = word.trim().toLowerCase();
@@ -91,6 +92,7 @@ export default function WordPeek({
   const [data, setData] = useState<Peek | null>(null);
   const [dataQuery, setDataQuery] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [starredKeys, setStarredKeys] = useState<Set<string>>(() => new Set(collectedCache));
   const router = useRouter();
   const overlay = useWordOverlay();
 
@@ -151,6 +153,8 @@ export default function WordPeek({
   const ready = !loading && data != null && dataQuery === query;
   const shownWord = (ready ? (data.display ?? data.spelling) : null) ?? query ?? word;
   const canCollect = !!(ready && onCollect && !data.stopword && (data.core || data.meanings.length > 0 || data.phonetic));
+  const spellingKey = ready ? data.spelling.trim().toLowerCase() : "";
+  const isStarred = !!spellingKey && (starredKeys.has(spellingKey) || collectedCache.has(spellingKey));
 
   const pills: string[] = [];
   if (ready) {
@@ -180,12 +184,25 @@ export default function WordPeek({
           {canCollect && (
             <button
               type="button"
-              className="peek-star"
-              aria-label="加入我的词库"
-              title="加入我的词库"
-              onClick={(e) => { e.stopPropagation(); onCollect!(data!.spelling); }}
+              className={"peek-star" + (isStarred ? " starred" : "")}
+              aria-label={isStarred ? "已加入我的词库" : "加入我的词库"}
+              aria-pressed={isStarred}
+              title={isStarred ? "已加入我的词库" : "加入我的词库"}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!data) return;
+                const key = data.spelling.trim().toLowerCase();
+                collectedCache.add(key);
+                setStarredKeys((prev) => {
+                  if (prev.has(key)) return prev;
+                  const next = new Set(prev);
+                  next.add(key);
+                  return next;
+                });
+                onCollect!(data.spelling);
+              }}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
+              <svg viewBox="0 0 24 24" fill={isStarred ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round">
                 <path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9L12 2.5z" />
               </svg>
             </button>

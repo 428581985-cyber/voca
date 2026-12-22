@@ -1626,7 +1626,7 @@ function ChoiceCard({
         accent={accent}
         voice={voice}
         onClose={() => { setPeek(null); setPeekRect(null); }}
-        onCollect={(sp) => { setPeek(null); setCollectFor({ spelling: sp }); }}
+        onCollect={(sp) => { setCollectFor({ spelling: sp }); }}
         autoSpeak={true}
       />
       <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
@@ -1949,7 +1949,7 @@ function RecallCard({
         accent={accent}
         voice={voice}
         onClose={() => { setPeek(null); setPeekRect(null); }}
-        onCollect={(sp) => { setPeek(null); setCollectFor({ spelling: sp }); }}
+        onCollect={(sp) => { setCollectFor({ spelling: sp }); }}
         autoSpeak={true}
       />
       <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />

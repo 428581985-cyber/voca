@@ -137,8 +137,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
 
   const onPick = useCallback((base: string, rect?: DOMRect) => { setPeek(base); setPeekRect(rect ?? null); }, []);
   const closePeek = useCallback(() => { setPeek(null); setPeekRect(null); }, []);
-  // 小框点了「加入我的词库」就先收起：选择框在小框外面，点选择框本来也会把它关掉
-  const collectPeek = useCallback((spelling: string) => { setPeek(null); setCollectFor({ spelling }); }, []);
+  const collectPeek = useCallback((spelling: string) => { setCollectFor({ spelling }); }, []);
   const closeCollect = useCallback(() => setCollectFor(null), []);
   const [dotsDone, setDotsDone] = useState(false);
   const [playingDictEx, setPlayingDictEx] = useState<number | null>(null);

@@ -187,7 +187,7 @@ export default function RunPage() {
       <label className="listen-setting"><input type="checkbox" checked={settings.runKeepAwake} disabled={!wakeLockOk} onChange={e => void save({ runKeepAwake: e.target.checked })} /> 播放时保持亮屏{!wakeLockOk && "（当前浏览器不支持）"}</label>
       <div className="actions"><button className="btn btn-primary" onClick={() => setSettingsOpen(false)}>完成</button></div>
     </Modal>
-    <WordPeek word={peek} book={showingPlayer ? st.bookId : data?.bookId} accent={settings.accent} voice={settings.voice} onClose={closePeek} onCollect={spelling => { setPeek(null); setCollectFor({ spelling }); }} autoSpeak={false} bottom="calc(180px + env(safe-area-inset-bottom))" />
+    <WordPeek word={peek} book={showingPlayer ? st.bookId : data?.bookId} accent={settings.accent} voice={settings.voice} onClose={closePeek} onCollect={spelling => { setCollectFor({ spelling }); }} autoSpeak={false} bottom="calc(180px + env(safe-area-inset-bottom))" />
     <CollectModal target={collectFor} onClose={() => setCollectFor(null)} />
     <RunStopConfirm open={stopAsk} onClose={() => { generation.current++; setStopAsk(false); }} />
   </main>;

@@ -633,6 +633,8 @@ textarea.input.note-input{min-height:220px;font-size:16px;line-height:1.6}
 .peek-word{font-size:28px;font-weight:700;color:var(--primary);letter-spacing:-.2px;line-height:1.15}
 .peek-star{border:0;background:transparent;color:var(--muted);width:32px;height:32px;display:grid;place-items:center;border-radius:50%;cursor:pointer;transition:color .15s,background .15s}
 .peek-star:hover{color:var(--primary);background:rgba(255,255,255,.06)}
+.peek-star.starred{color:#f5b942}
+.peek-star.starred:hover{color:#fbbf24;background:rgba(245,185,66,.12)}
 .peek-star svg{width:21px;height:21px}
 .peek-phone-row{display:inline-flex;align-items:center;gap:10px;margin-top:8px;cursor:pointer}
 .peek-phone-row .phonetic{font-family:"Segoe UI","Lucida Sans Unicode","DejaVu Sans","Arial Unicode MS",sans-serif;color:var(--muted);font-size:15px}
