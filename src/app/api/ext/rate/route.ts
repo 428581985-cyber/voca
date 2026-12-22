@@ -19,6 +19,7 @@ export async function POST(req: Request) {
     wordId?: string;
     result?: string;
     lapsed?: boolean;
+    easy?: boolean;
     hard?: boolean;
     date?: string;
   } = {};
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
     !!body.lapsed,
     false,
     undefined,
-    false,
+    !!body.easy,
     !!body.hard,
   );
 

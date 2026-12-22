@@ -45,8 +45,16 @@ export const SettingsSchema = z.object({
   extToken: z.string().default(""),
   /** 新词学完追加一轮整组听音默写 */
   spellAfterLearn: z.boolean().default(true),
+  /** FSRS 目标记忆保持率（默认 93%，越高复习越密集） */
+  retentionTarget: z.number().refine((v) => [0.9, 0.93, 0.95].includes(v)).default(0.93),
+  /** 无提示 1.5 秒内快速认识自动按轻量 Easy 降难 */
+  fastEasy: z.boolean().default(true),
 });
-export type UserSettings = Omit<z.infer<typeof SettingsSchema>, "studySpeed"> & { studySpeed?: number };
+export type UserSettings = Omit<z.infer<typeof SettingsSchema>, "studySpeed" | "retentionTarget" | "fastEasy"> & {
+  studySpeed?: number;
+  retentionTarget?: number;
+  fastEasy?: boolean;
+};
 
 export async function defaultSettings(): Promise<UserSettings> {
   return {
@@ -54,7 +62,7 @@ export async function defaultSettings(): Promise<UserSettings> {
     reviewLimit: await getConfigInt("study.default_review_limit"),
     order: "review-first", newOrder: "random", accent: "us", voice: "female", exSpeaker: "right",
     autoPlay: true, autoReadDetail: true, studySounds: true, studySpeed: 1.15, theme: "system", listMode: "both", aiProvider: "auto",
-    runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "", spellAfterLearn: true,
+    runWords: 50, runRepeat: 2, runDef: true, runSentence: "both", runExamples: 2, runGap: 2, runSpeed: 1, runKeepAwake: true, runControls: "bottom", activeBookIds: [], learnGroupSize: 10, reviewGroupSize: 20, extToken: "", spellAfterLearn: true, retentionTarget: 0.93, fastEasy: true,
   };
 }
 

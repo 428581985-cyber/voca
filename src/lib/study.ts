@@ -35,17 +35,23 @@ export function toProgressState(p: { interval: number; stability: number | null;
   return { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: fromDate(p.dueDate), lastReview: fromDate(p.lastReview) };
 }
 
-/** FSRS 参数（需求 3.2.4）：目标保持率、已掌握阈值、个性化权重，都在 system_config 里 */
-export async function schedulerOptions(): Promise<SchedulerOptions> {
-  const retention = Number(await getConfig("study.retention"));
-  const master = await getConfigInt("study.master_interval");
+/** FSRS 参数（需求 3.2.4）：优先读取用户自定义目标保持率（默认 93%），其余从 system_config 读取 */
+export async function schedulerOptions(userId?: string): Promise<SchedulerOptions> {
+  const [userSettings, cfgRetention, master, rawParams] = await Promise.all([
+    userId ? getSettings(userId) : Promise.resolve(null),
+    getConfig("study.retention"),
+    getConfigInt("study.master_interval"),
+    getConfig("study.fsrs_params"),
+  ]);
+  const userRet = userSettings?.retentionTarget;
+  const sysRet = Number(cfgRetention);
+  const retention = userRet && userRet > 0 && userRet < 1 ? userRet : (sysRet > 0 && sysRet < 1 ? sysRet : undefined);
   let w: number[] | undefined;
   try {
-    const raw = await getConfig("study.fsrs_params");
-    const arr: unknown = raw ? JSON.parse(raw) : null;
+    const arr: unknown = rawParams ? JSON.parse(rawParams) : null;
     if (Array.isArray(arr) && arr.length >= 17 && arr.every((x) => typeof x === "number")) w = arr as number[];
   } catch { /* 配置不合法就用默认参数 */ }
-  return { retention: retention > 0 && retention < 1 ? retention : undefined, masterInterval: master > 0 ? master : undefined, w };
+  return { retention, masterInterval: master > 0 ? master : undefined, w };
 }
 
 /** ---------- 进度作用域（需求 3.3.6「独立进度」） ---------- */
@@ -329,7 +335,7 @@ export type RateOutcome = Awaited<ReturnType<typeof rateWord>>;
  * scope 是进度作用域（见 scopeOfBook）：读写哪一套进度、守卫看哪一套记录，都只在这个作用域里
  */
 export async function rateWord(userId: string, wordId: string, result: RateResult, today: string, clientTs?: string, source: StudySource = "study", preview = false, scope: Scope = GLOBAL_SCOPE, lapsed = false, _practiceRated = false, offlineBaseReps?: number, easy = false, hard = false) {
-  const opts = await schedulerOptions();
+  const opts = await schedulerOptions(userId);
   // 「今天」一律按客户端本地日期存的 study_date 算，不用服务器 UTC 时刻（审计 F035）
   const studyDate = toDate(today)!;
   try {
@@ -357,11 +363,13 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
       // 同一个词当天已经打过「认识 / 已掌握」，再打一次「认识」不重复记（多标签页、多设备用旧队列，审计 NU06）。
       // 只看今天最后一条记录：认识之后又「重新记」的词已经清成新卡，再打认识要照常记——
       // 原来只要今天有过一条认识就拦，重新记后的词在列表里是「未开始」，拖到「加进度」却被告知今天学过
+      let alreadyFuzziedToday = false;
       if (result === "know") {
         const last = await tx.studyLog.findFirst({ where: { userId, wordId, studyDate, scope }, orderBy: { studiedAt: "desc" }, select: { result: true, nextInterval: true } });
         if (last && isDone(last.result) && !(offlineConflict && lapsed && (existing?.interval ?? 0) > 1)) {
           return { progress: toProgressState(existing), nextInterval: last.nextInterval, requeueToday: false, duplicate: true, skipped: null as string | null };
         }
+        if (last && last.result === "fuzzy") alreadyFuzziedToday = true;
       }
       // 补交上来的旧打分不能把更新的进度改回去：另一台设备已经在更晚的日期学过这个词了（审计 NU02）
       const lastReview = fromDate(existing?.lastReview ?? null);
@@ -369,7 +377,7 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
         if (!preview) await tx.studyLog.create({ data: { userId, wordId, result, nextInterval: existing?.interval ?? 0, clientTs: clientTs ?? null, studyDate, source, scope } });
         return { progress: toProgressState(existing), nextInterval: existing?.interval ?? 0, requeueToday: false, duplicate: false, skipped: "stale" as string | null };
       }
-      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed, easy, hard });
+      const outcome = applyRating(toProgressState(existing), result, today, { ...opts, lapsed, alreadyFuzziedToday, easy, hard });
       const p = outcome.progress;
       if (!preview) {
         const fields = { interval: p.interval, stability: p.stability, difficulty: p.difficulty, reps: p.reps, lapses: p.lapses, status: p.status, dueDate: toDate(p.dueDate), lastReview: toDate(p.lastReview) };
@@ -1227,6 +1235,13 @@ export const wordbookInclude = Prisma.validator<Prisma.WordbookDefaultArgs>()({ 
 
 export type SmartReviewTier = "due" | "today_new" | "consolidate";
 
+export type SmartReviewPreviewD = {
+  know: number | null;
+  hard: number | null;
+  easy: number | null;
+  fuzzy: number | null;
+};
+
 export type SmartReviewFeedItem = {
   wordId: string;
   spelling: string;
@@ -1239,6 +1254,8 @@ export type SmartReviewFeedItem = {
   difficulty: number;
   lapses: number;
   tier: SmartReviewTier;
+  doneToday: boolean;
+  previewD: SmartReviewPreviewD;
 };
 
 /**
@@ -1251,25 +1268,33 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
   freeReview: boolean;
   reviewCount: number;
   newCount: number;
+  fastEasy: boolean;
   items: SmartReviewFeedItem[];
 }> {
   const scope = GLOBAL_SCOPE;
   const todayDate = toDate(today)!;
-  const [settings, dueRows, todayLogs, learnStats] = await Promise.all([
+  const [settings, schedOpts, dueRows, todayLogs, learnStats] = await Promise.all([
     getSettings(userId),
+    schedulerOptions(userId),
     prisma.userWordProgress.findMany({
       where: { userId, scope, status: "learning", dueDate: { lte: todayDate } },
       include: { word: { include: AI_CARD_SELECT } },
     }),
     prisma.studyLog.findMany({
-      where: { userId, scope, studyDate: todayDate, result: { in: ["know", "fuzzy"] } },
+      where: { userId, scope, studyDate: todayDate, result: { in: ["know", "fuzzy", "master"] } },
       select: { wordId: true, result: true, studiedAt: true },
       orderBy: { studiedAt: "asc" },
     }),
     buildTodayQueue(userId, today, { mode: "learn", statsOnly: true }),
   ]);
 
+  const lastResultToday = new Map<string, string>();
+  for (const l of todayLogs) lastResultToday.set(l.wordId, l.result);
+
   const newCount = learnStats.stats.newCount;
+  const roundD = (v: number | null | undefined) =>
+    v != null ? Number(Math.max(1, Math.min(10, v)).toFixed(1)) : null;
+
   const mapRow = (row: (typeof dueRows)[number], tier: SmartReviewTier): SmartReviewFeedItem => {
     const card = cardOf(row.word, settings.aiProvider);
     const meanings = card.preview?.meanings ?? [];
@@ -1279,6 +1304,16 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
       .filter(Boolean)
       .join("  ");
     const ex = card.preview?.examples?.[0];
+    const pState = toProgressState(row);
+    const curD = roundD(row.difficulty ?? 5) ?? 5;
+    const lastR = lastResultToday.get(row.wordId);
+    const doneToday = lastR === "know" || lastR === "master";
+    const previewD: SmartReviewPreviewD = {
+      know: doneToday ? curD : roundD(applyRating(pState, "know", today, schedOpts).progress.difficulty),
+      hard: doneToday ? curD : roundD(applyRating(pState, "know", today, { ...schedOpts, hard: true }).progress.difficulty),
+      easy: doneToday ? curD : roundD(applyRating(pState, "know", today, { ...schedOpts, easy: true }).progress.difficulty),
+      fuzzy: roundD(applyRating(pState, "fuzzy", today, schedOpts).progress.difficulty),
+    };
     return {
       wordId: row.wordId,
       spelling: row.word.spelling,
@@ -1288,14 +1323,16 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
       exEn: ex?.en ?? "",
       exZh: ex?.zh ?? "",
       kind: "review",
-      difficulty: Number(Math.max(1, Math.min(10, row.difficulty || 5)).toFixed(1)),
+      difficulty: curD,
       lapses: row.lapses,
       tier,
+      doneToday,
+      previewD,
     };
   };
 
   const scoreOf = (row: (typeof dueRows)[number], rWeight: number, dWeight: number) => {
-    const r = retrievability(toProgressState(row), {}, today) ?? 0;
+    const r = retrievability(toProgressState(row), schedOpts, today) ?? 0;
     const dNorm = Math.max(1, Math.min(10, row.difficulty || 5)) / 10;
     const lBoost = Math.min(row.lapses, 5) * 0.02;
     return (1 - r) * rWeight + dNorm * dWeight + lBoost;
@@ -1308,6 +1345,7 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
       freeReview: false,
       reviewCount: dueRows.length,
       newCount,
+      fastEasy: settings.fastEasy !== false,
       items: sorted.slice(0, limit).map((r) => mapRow(r, "due")),
     };
   }
@@ -1379,6 +1417,7 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
     freeReview: items.length > 0,
     reviewCount: 0,
     newCount,
+    fastEasy: settings.fastEasy !== false,
     items,
   };
 }

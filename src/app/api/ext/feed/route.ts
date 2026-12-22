@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { resolveToday } from "@/lib/dates";
 import { EXT_CORS, extJson, resolveExtUser } from "@/lib/my-words";
-import { buildRunList, buildSmartReviewFeed, buildTodayQueue, type RunSource } from "@/lib/study";
+import { applyRating, NEW_PROGRESS } from "@/lib/scheduler";
+import { buildRunList, buildSmartReviewFeed, buildTodayQueue, schedulerOptions, type RunSource, type SmartReviewPreviewD } from "@/lib/study";
 
 export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: EXT_CORS });
@@ -32,6 +33,8 @@ type FeedWord = {
   difficulty?: number | null;
   lapses?: number;
   tier?: string;
+  doneToday?: boolean;
+  previewD?: SmartReviewPreviewD;
 };
 
 /** 桌面任务栏词条 & 微背词拉取接口：支持 review/learn 真实学习队列、随看音源及 ?stream=1 NDJSON 流式返回 */
@@ -68,9 +71,22 @@ export async function GET(req: Request) {
       difficulty: it.difficulty,
       lapses: it.lapses,
       tier: it.tier,
+      doneToday: it.doneToday,
+      previewD: it.previewD,
     }));
   } else if (rawSource === "learn") {
-    const q = await buildTodayQueue(user.id, today, { mode: "learn" });
+    const [q, opts] = await Promise.all([
+      buildTodayQueue(user.id, today, { mode: "learn" }),
+      schedulerOptions(user.id),
+    ]);
+    const roundD = (v: number | null | undefined) =>
+      v != null ? Number(Math.max(1, Math.min(10, v)).toFixed(1)) : null;
+    const newPreviewD: SmartReviewPreviewD = {
+      know: roundD(applyRating(NEW_PROGRESS, "know", today, opts).progress.difficulty),
+      hard: roundD(applyRating(NEW_PROGRESS, "know", today, { ...opts, hard: true }).progress.difficulty),
+      easy: roundD(applyRating(NEW_PROGRESS, "know", today, { ...opts, easy: true }).progress.difficulty),
+      fuzzy: roundD(applyRating(NEW_PROGRESS, "fuzzy", today, opts).progress.difficulty),
+    };
     reviewCount = q.stats.reviewCount;
     newCount = q.stats.newCount;
     mapped = q.items.slice(0, limit).map((it) => {
@@ -93,6 +109,8 @@ export async function GET(req: Request) {
         difficulty: it.progress?.reps && it.progress.difficulty != null ? Number(it.progress.difficulty.toFixed(1)) : null,
         lapses: it.progress?.lapses ?? 0,
         tier: "learn",
+        doneToday: false,
+        previewD: newPreviewD,
       };
     });
   } else {

@@ -27,11 +27,11 @@ export interface ProgressState {
 }
 
 export const NEW_PROGRESS: ProgressState = { interval: 0, stability: null, difficulty: null, reps: 0, lapses: 0, status: "new", dueDate: null, lastReview: null };
-export const DEFAULT_RETENTION = 0.9;
+export const DEFAULT_RETENTION = 0.93;
 export const DEFAULT_MASTER_INTERVAL = 60;
 
-/** 可在 system_config 调的参数：目标保持率、已掌握阈值、个性化权重（官方优化器拟合的 w 数组）；lapsed 表示本轮曾答错；easy 表示拼写一次过等强输出证据 */
-export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean; easy?: boolean; hard?: boolean };
+/** 可在 system_config 调的参数：目标保持率、已掌握阈值、个性化权重；lapsed 表示本轮曾答错；alreadyFuzziedToday 表示今天已记过一次 fuzzy 避免双倍 Again 惩罚；easy 表示秒认或拼写一次过 */
+export type SchedulerOptions = { retention?: number; masterInterval?: number; w?: readonly number[]; lapsed?: boolean; alreadyFuzziedToday?: boolean; easy?: boolean; hard?: boolean };
 
 export interface RateOutcome {
   progress: ProgressState;
@@ -125,8 +125,17 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
   switch (result) {
     case "know": {
       if (o.lapsed) {
-        // 本轮学习/复习中曾答错，已完成本组巩固：按艾宾浩斯隔天（+1 天）开始首次复习，不安排在当天重复出现
+        // 本轮学习/复习中曾答错，已完成本组巩固：按艾宾浩斯隔天（+1 天）开始首次复习
         const f = engine(o);
+        if (o.alreadyFuzziedToday && p.difficulty != null) {
+          // 今天已经由 fuzzy 记过一次 Again 涨难度，回炉毕业不再重复算第二次 Again（修掉双倍惩罚 Bug）
+          const stability = Math.max(p.stability ?? f.parameters.w[1], f.parameters.w[1]);
+          const n = 1;
+          return {
+            progress: { interval: n, stability, difficulty: p.difficulty, reps: p.reps + 1, lapses: p.lapses, status: "learning", dueDate: addDays(today, n), lastReview: today },
+            nextInterval: n, requeueToday: false, becameMastered: false,
+          };
+        }
         const c = f.next(toCard(p, today), now, Rating.Again).card;
         const stability = Math.max(c.stability, f.parameters.w[1]);
         const n = 1;
@@ -136,9 +145,14 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
         };
       }
       const { card: c, stability, interval: n } = goodStep(p, today, o);
+      // 方案 3A：跨天无提示干净认识高难词（D > 5.0）时，温和回落 -0.3（最低 5.0），打破高难词永久卡死
+      let difficulty = c.difficulty;
+      if (!o.easy && !o.hard && p.status === "learning" && p.lastReview && p.lastReview !== today && (p.difficulty ?? 5) > 5.0) {
+        difficulty = Math.max(5.0, Number((c.difficulty - 0.3).toFixed(4)));
+      }
       const mastered = stability >= master || n >= master;
       return {
-        progress: { interval: n, stability, difficulty: c.difficulty, ...counters(p, c, false), status: mastered ? "mastered" : "learning", dueDate: mastered ? null : addDays(today, n), lastReview: today },
+        progress: { interval: n, stability, difficulty, ...counters(p, c, false), status: mastered ? "mastered" : "learning", dueDate: mastered ? null : addDays(today, n), lastReview: today },
         nextInterval: mastered ? -1 : n, requeueToday: false, becameMastered: mastered,
       };
     }

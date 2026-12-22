@@ -92,6 +92,14 @@ export default function SettingsPage() {
                 <div className="main"><div className="title">新词学完追加默写</div><div className="desc">每学完一个新词额外拼写一遍巩固</div></div>
                 <div className="ctl"><Switch checked={s.spellAfterLearn} onChange={(v) => save({ spellAfterLearn: v })} /></div>
               </div>
+              <div className="row setting">
+                <div className="main"><div className="title">目标记忆保持率</div><div className="desc">越高复习越密集、记忆越牢固（默认 93%）</div></div>
+                <div className="ctl"><Seg value={String(s.retentionTarget ?? 0.93)} options={[["0.9", "90%"], ["0.93", "93%"], ["0.95", "95%"]]} onChange={(v) => save({ retentionTarget: Number(v) })} /></div>
+              </div>
+              <div className="row setting">
+                <div className="main"><div className="title">秒认自动降难（&lt; 1.5s）</div><div className="desc">无提示 1.5 秒内快速认识时按轻量 Easy 显著降低难度</div></div>
+                <div className="ctl"><Switch checked={s.fastEasy !== false} onChange={(v) => save({ fastEasy: v })} /></div>
+              </div>
             </div>
 
             <div className="section-title">发音与音效</div>
