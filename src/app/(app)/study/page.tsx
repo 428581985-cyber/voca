@@ -2514,7 +2514,7 @@ function SpellCard({
               </div>
               <div className="spell-diff-answer">{formattedTarget}</div>
             </div>
-          ) : !isTouch ? (
+          ) : (
             <div className="spell-virtual-input">
               {val ? (
                 <>
@@ -2524,27 +2524,30 @@ function SpellCard({
               ) : (
                 <>
                   <span className="spell-caret" aria-hidden />
-                  <span className="spell-placeholder">直接敲键盘拼写，回车确认</span>
+                  <span className="spell-placeholder">{isTouch ? "轻点输入拼写，回车确认" : "直接敲键盘拼写，回车确认"}</span>
                 </>
               )}
             </div>
-          ) : null}
+          )}
           {isTouch && (
             <input
               ref={inputRef}
-              type="url"
-              inputMode="url"
+              type="password"
+              name="voca-spell-no-autofill"
               enterKeyHint={solved ? "next" : "done"}
               lang="en"
-              className={"spell-input" + (wrongDiff || solved ? " spell-input-ghost" : "")}
+              className="spell-input spell-input-ghost"
               value={val}
               onChange={(e) => handleChange(e.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder="输入拼写，回车确认"
-              autoComplete="off"
+              aria-label="输入拼写"
+              autoComplete="new-password"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
+              data-form-type="other"
             />
           )}
         </div>

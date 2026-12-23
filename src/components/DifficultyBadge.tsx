@@ -63,11 +63,7 @@ export default function DifficultyBadge({
 
   return (
     <span
-      className={
-        "bubei-leech-pill" +
-        (leech ? "" : " difficulty-normal") +
-        (roll.dir === "up" ? " diff-up" : roll.dir === "down" ? " diff-down" : "")
-      }
+      className={"bubei-leech-pill" + (leech ? "" : " difficulty-normal")}
       title="当前单词的个人难度（1–10）：越高表示越容易忘；作答时按 FSRS 实时滚动预览"
       aria-label={label}
       aria-live="polite"

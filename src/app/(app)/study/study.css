@@ -553,8 +553,6 @@ body{overscroll-behavior:none}
   transition:color .28s ease,background .28s ease,border-color .28s ease;
 }
 .bubei-leech-pill.difficulty-normal{color:var(--muted);background:transparent;border-color:rgba(128,128,128,.25)}
-.bubei-leech-pill.diff-up{color:#f0a35e;background:rgba(240,163,94,.18);border-color:rgba(240,163,94,.42)}
-.bubei-leech-pill.diff-down{color:#4db89c;background:rgba(77,184,156,.16);border-color:rgba(77,184,156,.38)}
 .diff-num{display:inline-flex;align-items:center;line-height:1.15}
 .diff-reel{
   display:inline-block;
@@ -731,6 +729,8 @@ body{overscroll-behavior:none}
 .spell-circle-btn:active{transform:scale(.94)}
 .spell-circle-btn.primary{background:rgba(77,184,156,.22);border-color:rgba(77,184,156,.45);color:#4db89c}
 @media (max-width:640px){
-  .spell-input,.spell-ok-word,.spell-diff-attempt{font-size:34px}
+  .spell-input,.spell-virtual-input,.spell-ok-word,.spell-diff-attempt{font-size:34px}
+  .spell-virtual-input{min-height:44px}
+  .spell-caret{height:30px}
   .spell-diff-answer{font-size:30px}
 }
