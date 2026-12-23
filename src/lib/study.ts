@@ -1264,7 +1264,7 @@ export type SmartReviewFeedItem = {
  * Tier 2: 到期清零后优先抽取当日新学/当日遗忘词（黄金巩固窗口，避开 10 分钟内刚背过的词）
  * Tier 3: 其余在学词按 0.65*(1-R(t)) + 0.25*(D/10) + 0.02*min(lapses,5) 综合加权轮播
  */
-export async function buildSmartReviewFeed(userId: string, today: string, limit = 50): Promise<{
+export async function buildSmartReviewFeed(userId: string, today: string, limit = 50, excludeIds?: readonly string[]): Promise<{
   freeReview: boolean;
   reviewCount: number;
   newCount: number;
@@ -1273,6 +1273,7 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
 }> {
   const scope = GLOBAL_SCOPE;
   const todayDate = toDate(today)!;
+  const excludeSet = new Set((excludeIds ?? []).filter(Boolean));
   const [settings, schedOpts, dueRows, todayLogs, learnStats] = await Promise.all([
     getSettings(userId),
     schedulerOptions(userId),
@@ -1338,19 +1339,23 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
     return (1 - r) * rWeight + dNorm * dWeight + lBoost;
   };
 
-  // Tier 1: 今日到期急词
-  if (dueRows.length > 0) {
-    const sorted = [...dueRows].sort((a, b) => scoreOf(b, 0.75, 0.2) - scoreOf(a, 0.75, 0.2));
+  // Tier 1: 今日到期急词（优先排在词流最前面；若不足 limit，则无缝衔接 Tier 2 / Tier 3，彻底消灭分组断层）
+  const dueFiltered = dueRows.filter((r) => !excludeSet.has(r.wordId));
+  const tier1Rows = [...dueFiltered]
+    .sort((a, b) => scoreOf(b, 0.75, 0.2) - scoreOf(a, 0.75, 0.2))
+    .slice(0, limit);
+
+  if (tier1Rows.length >= limit) {
     return {
       freeReview: false,
       reviewCount: dueRows.length,
       newCount,
       fastEasy: settings.fastEasy !== false,
-      items: sorted.slice(0, limit).map((r) => mapRow(r, "due")),
+      items: tier1Rows.map((r) => mapRow(r, "due")),
     };
   }
 
-  // Tier 2 + Tier 3: 今日到期已清零，切入智能在学词巩固队列
+  // Tier 2 + Tier 3: 无缝补足至 limit（排除本轮已刷过的词，全部在学词刷完一轮后自动放开重新循环）
   const lastStudiedAt = new Map<string, number>();
   const lapsedToday = new Set<string>();
   for (const log of todayLogs) {
@@ -1361,6 +1366,7 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
   }
   const todayIds = [...lastStudiedAt.keys()];
   const cooldownCutoff = Date.now() - 10 * 60 * 1000;
+  const needMore = Math.max(0, limit - tier1Rows.length);
 
   const [todayLearningRows, generalLearningRows] = await Promise.all([
     todayIds.length
@@ -1370,17 +1376,35 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
         })
       : Promise.resolve([]),
     prisma.userWordProgress.findMany({
-      where: { userId, scope, status: "learning" },
+      where: {
+        userId,
+        scope,
+        status: "learning",
+        ...(excludeSet.size > 0 ? { wordId: { notIn: [...excludeSet] } } : {}),
+      },
       orderBy: [{ dueDate: "asc" }, { difficulty: "desc" }],
-      take: Math.max(limit * 3, 150),
+      take: Math.max(needMore * 3, 150),
       include: { word: { include: AI_CARD_SELECT } },
     }),
   ]);
 
-  // Tier 2: 当日新学/忘词黄金巩固（优先避开 10 分钟内刚背过的词，较早学的词优先）
-  const tier2Cap = Math.min(15, Math.ceil(limit * 0.4));
+  // 若用户已把全部在学词刷完一轮，放开 excludeSet 自动无缝开启新一轮巩固
+  const poolGeneral =
+    generalLearningRows.length > 0 || excludeSet.size === 0
+      ? generalLearningRows
+      : await prisma.userWordProgress.findMany({
+          where: { userId, scope, status: "learning" },
+          orderBy: [{ difficulty: "desc" }, { lapses: "desc" }, { dueDate: "asc" }],
+          take: Math.max(needMore * 3, 150),
+          include: { word: { include: AI_CARD_SELECT } },
+        });
+
+  const pickedIds = new Set<string>(tier1Rows.map((r) => r.wordId));
+
+  // Tier 2: 当日新学/忘词黄金巩固（避开 10 分钟内刚背过及 excludeSet，较早学的词优先）
+  const tier2Cap = Math.min(15, Math.ceil(needMore * 0.4));
   const tier2Rows = todayLearningRows
-    .filter((r) => r.reps <= 2 || r.lapses > 0 || r.interval <= 1 || lapsedToday.has(r.wordId))
+    .filter((r) => !pickedIds.has(r.wordId) && !excludeSet.has(r.wordId) && (r.reps <= 2 || r.lapses > 0 || r.interval <= 1 || lapsedToday.has(r.wordId)))
     .sort((a, b) => {
       const aCool = (lastStudiedAt.get(a.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
       const bCool = (lastStudiedAt.get(b.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
@@ -1395,10 +1419,10 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
     })
     .slice(0, tier2Cap);
 
-  const pickedIds = new Set(tier2Rows.map((r) => r.wordId));
+  for (const r of tier2Rows) pickedIds.add(r.wordId);
 
   // Tier 3: 其余在学词按遗忘风险 + 专属难度 + 遗忘次数综合加权
-  const tier3Rows = generalLearningRows
+  const tier3Rows = poolGeneral
     .filter((r) => !pickedIds.has(r.wordId))
     .sort((a, b) => {
       const aCool = (lastStudiedAt.get(a.wordId) ?? 0) >= cooldownCutoff ? 1 : 0;
@@ -1406,16 +1430,17 @@ export async function buildSmartReviewFeed(userId: string, today: string, limit 
       if (aCool !== bCool) return aCool - bCool;
       return scoreOf(b, 0.65, 0.25) - scoreOf(a, 0.65, 0.25);
     })
-    .slice(0, Math.max(0, limit - tier2Rows.length));
+    .slice(0, Math.max(0, needMore - tier2Rows.length));
 
   const items: SmartReviewFeedItem[] = [
+    ...tier1Rows.map((r) => mapRow(r, "due")),
     ...tier2Rows.map((r) => mapRow(r, "today_new")),
     ...tier3Rows.map((r) => mapRow(r, "consolidate")),
   ];
 
   return {
-    freeReview: items.length > 0,
-    reviewCount: 0,
+    freeReview: dueRows.length === 0 && items.length > 0,
+    reviewCount: dueRows.length,
     newCount,
     fastEasy: settings.fastEasy !== false,
     items,

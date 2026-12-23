@@ -47,6 +47,11 @@ export async function GET(req: Request) {
   const rawSource = (sp.get("source") ?? "review") as FeedSource;
   const limit = Math.min(100, Math.max(10, Number(sp.get("limit")) || 50));
   const wantStream = sp.get("stream") === "1";
+  const excludeIds = (sp.get("exclude") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 180);
 
   let usedSource: FeedSource = rawSource;
   let mapped: FeedWord[] = [];
@@ -55,7 +60,7 @@ export async function GET(req: Request) {
   let freeReview = false;
 
   if (rawSource === "review") {
-    const smart = await buildSmartReviewFeed(user.id, today, limit);
+    const smart = await buildSmartReviewFeed(user.id, today, limit, excludeIds);
     reviewCount = smart.reviewCount;
     newCount = smart.newCount;
     freeReview = smart.freeReview;
