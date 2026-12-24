@@ -190,6 +190,7 @@ function Study({ sk, userId, mode, extra, free }: {
   const [total, setTotal] = useState(0);
   const [screen, setScreen] = useState<"front" | "answer">("front");
   const [answerHard, setAnswerHard] = useState(false);
+  const [answerEasy, setAnswerEasy] = useState(false);
   const [answerOutcome, setAnswerOutcome] = useState<AnswerOutcome>("pass");
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickSpellOpen, setQuickSpellOpen] = useState(false);
@@ -741,9 +742,10 @@ function Study({ sk, userId, mode, extra, free }: {
     return m ? Number(m[1]) : 1;
   }, []);
 
-  const showAnswer = useCallback(async (outcome: AnswerOutcome, usedHint = false) => {
+  const showAnswer = useCallback(async (outcome: AnswerOutcome, usedHint = false, fastEasy = false) => {
     if (screen !== "front" || !cur) return;
     setAnswerHard(usedHint);
+    setAnswerEasy(fastEasy && !usedHint && settings.fastEasy !== false);
     const forWord = cur.spelling;
     const requestId = ++answerRequestRef.current;
     if (outcome !== "master") recordPractice(outcome === "pass");
@@ -1043,7 +1045,7 @@ function Study({ sk, userId, mode, extra, free }: {
       // 首次复习词：认识 0ms 乐观过关（后台落库）；不认识则进入 2 阶渐进回炉
       if (action === "pass") {
         const estDays = estimateNextDays(cur, detail);
-        void submitServerRate(cur, "know", false, taskOf(cur) === "spell", answerHard);
+        void submitServerRate(cur, "know", false, taskOf(cur) === "spell" || answerEasy, answerHard);
         counts.current.reviewN++;
         recordSummary(cur, detail, estDays, estDays === -1);
         const nextPool = pool.map((x) => (x.wordId === cur.wordId ? { ...x, graduated: true } : x));
@@ -1054,7 +1056,7 @@ function Study({ sk, userId, mode, extra, free }: {
         finishOrAdvance(nextPool, done, total, cur.wordId);
       }
     }
-  }, [answerHard, screen, cur, curId, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
+  }, [answerHard, answerEasy, screen, cur, curId, busy, inGroupSpell, spellIdx, spellPassed, pool, step, done, total, detail, submitServerRate, recordSummary, estimateNextDays, finishOrAdvance, goSummary]);
 
   /** 拼写页「回车二连击」直接切下一词（不跳详情页，手机端保持 input 挂载、软键盘全程不收起） */
   const advanceSpellInPlace = useCallback((firstTryPass: boolean) => {
@@ -1534,9 +1536,9 @@ function Study({ sk, userId, mode, extra, free }: {
             listenOnly={task === "blind"}
             accent={settings.accent}
             voice={settings.voice}
-            onDone={(passed, usedHint) => {
+            onDone={(passed, usedHint, fastEasy) => {
               sound(passed ? "correct" : "retry");
-              void showAnswer(passed ? "pass" : "fail", usedHint);
+              void showAnswer(passed ? "pass" : "fail", usedHint, !!fastEasy);
             }}
             onMaster={triggerMaster}
             canUndo={canUndo}
@@ -2029,7 +2031,7 @@ function RecallCard({
   listenOnly?: boolean;
   accent: "us" | "uk";
   voice: "female" | "male";
-  onDone: (passed: boolean, usedHint: boolean) => void;
+  onDone: (passed: boolean, usedHint: boolean, fastEasy?: boolean) => void;
   onMaster: () => void;
   canUndo: boolean;
   onUndo: () => void;
@@ -2081,8 +2083,8 @@ function RecallCard({
       const t = e.target as HTMLElement;
       if (/INPUT|TEXTAREA/.test(t.tagName) || document.querySelector(".modal-backdrop.open")) return;
       const k = e.key.toLowerCase();
-      if (k === "q") { e.preventDefault(); onDone(true, usedHintRef.current); }
-      else if (k === "e" || e.key === "2") { e.preventDefault(); onDone(false, usedHintRef.current); }
+      if (k === "q") { e.preventDefault(); onDone(true, usedHintRef.current, !usedHintRef.current && Date.now() - mountedAtRef.current <= 1500); }
+      else if (k === "e" || e.key === "2") { e.preventDefault(); onDone(false, usedHintRef.current, false); }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -2115,10 +2117,22 @@ function RecallCard({
     </div>
   );
 
+  const recheckLabel =
+    item.kind === "review" && item.lapsed
+      ? item.stage <= 2
+        ? "回炉 1/2 · 语境破冰"
+        : "回炉 2/2 · 独立终验"
+      : null;
+
   return (
     <PickCtx.Provider value={onPick}>
     <div className="front" onClick={triggerMaskTip}>
       <div className="front-top">
+        {recheckLabel && (
+          <div style={{ display: "inline-flex", alignItems: "center", padding: "3px 11px", borderRadius: 999, background: "rgba(224, 154, 75, 0.18)", color: "#f0b86c", fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
+            {recheckLabel}
+          </div>
+        )}
         {listenOnly && !revealed ? (
           <div className="bubei-listen-head">
             <button
@@ -2184,8 +2198,8 @@ function RecallCard({
 
       <div className="rate-bar" onClick={(e) => e.stopPropagation()}>
         <div className="inner">
-          <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true, usedHintRef.current)} onHold={onMaster} />
-          <LongPressActionBtn className="rate-btn rate-fuzzy" label="不认识" holdLabel="松手撤回上一词" holdTone="undo" holdEnabled={canUndo} onTap={() => onDone(false, usedHintRef.current)} onHold={onUndo} />
+          <LongPressActionBtn className="rate-btn rate-know" label="认识" holdLabel="松手标为熟词" holdTone="master" onTap={() => onDone(true, usedHintRef.current, !usedHintRef.current && Date.now() - mountedAtRef.current <= 1500)} onHold={onMaster} />
+          <LongPressActionBtn className="rate-btn rate-fuzzy" label="不认识" holdLabel="松手撤回上一词" holdTone="undo" holdEnabled={canUndo} onTap={() => onDone(false, usedHintRef.current, false)} onHold={onUndo} />
         </div>
       </div>
 

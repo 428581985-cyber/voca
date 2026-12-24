@@ -8,7 +8,7 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: EXT_CORS });
 }
 
-const ALLOWED = new Set<RateResult>(["know", "fuzzy", "master"]);
+const ALLOWED = new Set<RateResult>(["know", "fuzzy", "master", "reset"]);
 
 /** 桌面任务栏微复习 / 微学习打分接口：直连 FSRS-4.5 引擎并记入 study_log 与热力图 */
 export async function POST(req: Request) {
@@ -53,11 +53,13 @@ export async function POST(req: Request) {
   );
 
   const reviewLabel =
-    result === "master" || res.nextInterval === -1
-      ? "已标熟"
-      : res.nextInterval <= 1
-        ? "明天复习"
-        : `${res.nextInterval} 天后复习`;
+    result === "reset"
+      ? "已重置 · 重新学习"
+      : result === "master" || res.nextInterval === -1
+        ? "已标熟"
+        : res.nextInterval <= 1
+          ? "明天复习"
+          : `${res.nextInterval} 天后复习`;
 
   const difficulty =
     res.progress?.difficulty != null
