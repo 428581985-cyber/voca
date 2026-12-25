@@ -370,6 +370,9 @@ export async function rateWord(userId: string, wordId: string, result: RateResul
           return { progress: toProgressState(existing), nextInterval: last.nextInterval, requeueToday: false, duplicate: true, skipped: null as string | null };
         }
         if (last && last.result === "fuzzy") alreadyFuzziedToday = true;
+      } else if (result === "fuzzy") {
+        const prevFuzzy = await tx.studyLog.findFirst({ where: { userId, wordId, studyDate, scope, result: "fuzzy" }, select: { id: true } });
+        if (prevFuzzy) alreadyFuzziedToday = true;
       }
       // 补交上来的旧打分不能把更新的进度改回去：另一台设备已经在更晚的日期学过这个词了（审计 NU02）
       const lastReview = fromDate(existing?.lastReview ?? null);
@@ -614,10 +617,13 @@ function shuffle<T>(arr: T[]): T[] {
 export async function buildTodayQueue(userId: string, today: string, opts: { extra?: number; statsOnly?: boolean; mode?: "all" | "learn" | "review" | "leech"; free?: boolean; groupSize?: number; poolSize?: number } = {}) {
   const leech = opts.mode === "leech";
   const globalLearning = { userId, scope: GLOBAL_SCOPE, status: "learning" } as const;
-  // 列表用 difficulty.toFixed(1) 后判断 >= 7.5，对应原值 >= 7.45。
+  // 列表用 difficulty.toFixed(1) 后判断 >= 7.5，对应原值 >= 7.45；稳定度 >= 15 天自动摘掉历史 lapses 顽固帽
   const leechWhere: Prisma.UserWordProgressWhereInput = {
     ...globalLearning,
-    OR: [{ difficulty: { gte: 7.45 }, reps: { gte: 1 } }, { lapses: { gte: 2 } }],
+    OR: [
+      { difficulty: { gte: 7.45 }, reps: { gte: 1 } },
+      { lapses: { gte: 2 }, OR: [{ stability: null }, { stability: { lt: 15 } }] },
+    ],
   };
   const [settings, bookId, leechCount] = await Promise.all([
     getSettings(userId),
@@ -872,13 +878,21 @@ export async function buildRunList(userId: string, today: string, limit?: number
     }
   } else if (source === "leech") {
     const candidates = await prisma.userWordProgress.findMany({
-      where: { userId, scope: GLOBAL_SCOPE, status: "learning", OR: [{ lapses: { gte: 2 } }, { difficulty: { gte: 7 } }] },
+      where: {
+        userId,
+        scope: GLOBAL_SCOPE,
+        status: "learning",
+        OR: [
+          { lapses: { gte: 2 }, OR: [{ stability: null }, { stability: { lt: 15 } }] },
+          { difficulty: { gte: 7 } },
+        ],
+      },
       orderBy: [{ lapses: "desc" }, { difficulty: { sort: "desc", nulls: "last" } }, { wordId: "asc" }],
-      select: { wordId: true, lapses: true, difficulty: true, reps: true },
+      select: { wordId: true, lapses: true, difficulty: true, reps: true, stability: true },
     });
     const fallback: string[] = [];
     for (const p of candidates) {
-      if (isLeechWord(p.difficulty, p.reps, p.lapses)) kinds.set(p.wordId, "review");
+      if (isLeechWord(p.difficulty, p.reps, p.lapses, p.stability)) kinds.set(p.wordId, "review");
       else fallback.push(p.wordId);
     }
     if (kinds.size < max) for (const id of fallback) kinds.set(id, "review");
@@ -912,8 +926,8 @@ export async function buildRunList(userId: string, today: string, limit?: number
   return { words, total: kinds.size, hasBook: true, bookId, source };
 }
 
-function isLeechWord(difficulty: number | null, reps: number, lapses: number) {
-  return (difficulty != null && Number(difficulty.toFixed(1)) >= 7.5 && reps >= 1) || lapses >= 2;
+function isLeechWord(difficulty: number | null, reps: number, lapses: number, stability?: number | null) {
+  return (difficulty != null && Number(difficulty.toFixed(1)) >= 7.5 && reps >= 1) || (lapses >= 2 && (stability ?? 0) < 15);
 }
 
 /** ---------- 词库进度 / 单词列表（3.3.1 / 3.3.5） ---------- */
@@ -1007,7 +1021,7 @@ function listQuery(userId: string, wordbookId: string, scope: Scope, pref: AiPre
   const statusCond = !hasStatus
     ? Prisma.empty
     : q.status === "leech"
-      ? Prisma.sql` AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR COALESCE(p.lapses, 0) >= 2)`
+      ? Prisma.sql` AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR (COALESCE(p.lapses, 0) >= 2 AND COALESCE(p.stability, 0) < 15))`
       : Prisma.sql` AND (${statusExpr}) = ${q.status}`;
   const where = Prisma.sql` WHERE ww.wordbook_id = ${wordbookId}${statusCond}${searchCond}`;
 
@@ -1062,7 +1076,7 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
     prisma.$queryRaw<Array<{ n: bigint }>>`
       SELECT count(*)::bigint AS n
       FROM wordbook_word ww JOIN user_word_progress p ON p.word_id = ww.word_id AND p.user_id = ${userId} AND p.scope = ${scope}
-      WHERE ww.wordbook_id = ${wordbookId} AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR COALESCE(p.lapses, 0) >= 2)`,
+      WHERE ww.wordbook_id = ${wordbookId} AND ((COALESCE(p.difficulty, 0) >= 7.5 AND COALESCE(p.reps, 0) >= 1) OR (COALESCE(p.lapses, 0) >= 2 AND COALESCE(p.stability, 0) < 15))`,
   ]);
 
   const counts: Record<string, number> = { all: 0, new: 0, learning: 0, mastered: 0, none: 0, leech: Number(leechRows[0]?.n ?? 0) };
@@ -1075,7 +1089,7 @@ export async function listWordbookWords(userId: string, wordbookId: string, q: {
     const diff = r.difficulty != null ? Number(r.difficulty.toFixed(1)) : null;
     const lapses = r.lapses ?? 0;
     const reps = r.reps ?? 0;
-    const isLeech = isLeechWord(diff, reps, lapses);
+    const isLeech = isLeechWord(diff, reps, lapses, r.stability);
     return {
       id: r.id, spelling: r.spelling, display: r.display, phonetic: r.phonetic ?? "", pos: core.pos, def: core.def ?? "暂无释义", status: r.status,
       pie: pieProgress(r.status, r.stability ?? r.interval ?? 0, master),

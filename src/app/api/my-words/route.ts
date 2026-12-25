@@ -108,7 +108,7 @@ export const GET = withUser(async (req, _ctx, user) => {
       : null;
     const lapses = prog?.lapses ?? 0;
     const reps = prog?.reps ?? 0;
-    const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || lapses >= 2;
+    const isLeech = (diff != null && diff >= 7.5 && reps >= 1) || (lapses >= 2 && (stab ?? 0) < 15);
     words.push({
       wordId: r.word.id,
       spelling: r.word.spelling,

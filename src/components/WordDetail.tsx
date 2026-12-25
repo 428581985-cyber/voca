@@ -503,7 +503,7 @@ export default function WordDetail({ detail, settings, onNoteChange, onReload, s
             <div className="phonetic-row" onClick={() => speakWord(detail.spelling, vk)}>
               <span className="spk-ico"><IconSpeaker /></span>
               {v.phonetic && <span className="ipa">{accent === "uk" ? v.phonetic.uk : v.phonetic.us}</span>}
-              <DifficultyBadge difficulty={p?.difficulty} prevDifficulty={prevDifficulty} lapses={p?.lapses} />
+              <DifficultyBadge difficulty={p?.difficulty} prevDifficulty={prevDifficulty} lapses={p?.lapses} stability={p?.stability} />
             </div>
           </div>
 

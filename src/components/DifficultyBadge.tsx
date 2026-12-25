@@ -22,10 +22,12 @@ export default function DifficultyBadge({
   difficulty,
   prevDifficulty,
   lapses = 0,
+  stability,
 }: {
   difficulty: number | null | undefined;
   prevDifficulty?: number | null;
   lapses?: number;
+  stability?: number | null;
 }) {
   const prevRef = useRef<number | null>(prevDifficulty ?? difficulty ?? null);
   const [roll, setRoll] = useState<{ from: number; to: number; dir: "up" | "down" | "none"; key: number }>({
@@ -52,7 +54,7 @@ export default function DifficultyBadge({
   }, [difficulty]);
 
   if (difficulty == null) return null;
-  const leech = difficulty >= 7.5 || lapses >= 2;
+  const leech = difficulty >= 7.5 || (lapses >= 2 && (stability ?? 0) < 15);
   const toStr = difficulty.toFixed(1);
   const fromStr = roll.from.toFixed(1);
   // 右对齐补齐空格，保证 9.8 → 10.0 等进位时每一位精准对应滚动

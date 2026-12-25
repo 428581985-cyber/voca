@@ -1794,7 +1794,7 @@ function ChoiceCard({
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
               {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
-              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
+              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} stability={item.progress?.stability} />
             </div>
           </>
         ) : (
@@ -1811,7 +1811,7 @@ function ChoiceCard({
             <div className="phonetic-row" onClick={replay}>
               <span className="spk-ico"><IconSpeaker /></span>
               {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
-              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
+              <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} stability={item.progress?.stability} />
             </div>
           </>
         )}
@@ -2143,7 +2143,7 @@ function RecallCard({
         <div className="phonetic-row" onClick={replay}>
           <span className="spk-ico"><IconSpeaker /></span>
           {item.phonetic && <span className="ipa">{accent === "uk" ? item.phonetic.uk : item.phonetic.us}</span>}
-          <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} />
+          <DifficultyBadge difficulty={item.progress?.difficulty} lapses={item.progress?.lapses} stability={item.progress?.stability} />
         </div>
         <div className="bubei-mask-bars" onClick={triggerMaskTip}>
           {maskTip ? (

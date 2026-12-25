@@ -157,8 +157,15 @@ export function applyRating(p: ProgressState, result: RateResult, today: string,
       };
     }
     case "fuzzy": {
-      const c = engine(o).next(toCard(p, today), now, Rating.Again).card;
       const n = shortInterval(p) ? 0 : 1;
+      if ((o.alreadyFuzziedToday || requeuedToday(p, today)) && p.difficulty != null && p.stability != null) {
+        // 同日已记过一次 fuzzy/Again：当天再次答错只重排巩固，不再重复叠加 lapses 和 difficulty
+        return {
+          progress: { interval: n, stability: p.stability, difficulty: p.difficulty, reps: p.reps + 1, lapses: p.lapses, status: "learning", dueDate: addDays(today, n), lastReview: today },
+          nextInterval: n, requeueToday: n === 0, becameMastered: false,
+        };
+      }
+      const c = engine(o).next(toCard(p, today), now, Rating.Again).card;
       return {
         // interval 与 dueDate 必须一致：当日重排时写 0 / 今天，否则固定写 1 天（审计 F029）
         progress: { interval: n, stability: c.stability, difficulty: c.difficulty, ...counters(p, c, true), status: "learning", dueDate: addDays(today, n), lastReview: today },
