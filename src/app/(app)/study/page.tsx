@@ -2117,22 +2117,10 @@ function RecallCard({
     </div>
   );
 
-  const recheckLabel =
-    item.kind === "review" && item.lapsed
-      ? item.stage <= 2
-        ? "回炉 1/2 · 语境破冰"
-        : "回炉 2/2 · 独立终验"
-      : null;
-
   return (
     <PickCtx.Provider value={onPick}>
     <div className="front" onClick={triggerMaskTip}>
       <div className="front-top">
-        {recheckLabel && (
-          <div style={{ display: "inline-flex", alignItems: "center", padding: "3px 11px", borderRadius: 999, background: "rgba(224, 154, 75, 0.18)", color: "#f0b86c", fontSize: 12, fontWeight: 600, marginBottom: 10 }}>
-            {recheckLabel}
-          </div>
-        )}
         {listenOnly && !revealed ? (
           <div className="bubei-listen-head">
             <button
