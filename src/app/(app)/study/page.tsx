@@ -9,6 +9,7 @@ import SyncBadge from "@/components/SyncBadge";
 import WordTokens, { PickCtx } from "@/components/WordTokens";
 import WordPeek from "@/components/WordPeek";
 import { SearchPanel } from "@/components/WordSearch";
+import StudySummary, { type SavedSummary } from "@/components/StudySummary";
 import CollectModal, { type CollectTarget } from "@/components/CollectModal";
 import { IconSearch, IconSpeaker, IconTap } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
@@ -157,7 +158,7 @@ function taskOf(item: Item, leech = false): TaskType {
 
 /** 流式词池无需固定插队函数 */
 
-function StudySession() {
+function StudySession({ onRestart }: { onRestart?: () => void }) {
   const params = useSearchParams();
   const extra = params.get("extra") === "1";
   const free = params.get("free") === "1";
@@ -165,15 +166,16 @@ function StudySession() {
   const mode = modeParam === "learn" || modeParam === "review" || modeParam === "leech" ? modeParam : "all";
   const userId = useUser()?.id;
   const sk = sessionKeyOf(free ? "free_" + mode : mode, extra, userId);
-  return <Study key={sk} {...{ sk, userId, mode, extra, free }} />;
+  return <Study key={sk} {...{ sk, userId, mode, extra, free, onRestart }} />;
 }
 
-function Study({ sk, userId, mode, extra, free }: {
+function Study({ sk, userId, mode, extra, free, onRestart }: {
   sk: string;
   userId?: string;
   mode: "all" | "learn" | "review" | "leech";
   extra: boolean;
   free: boolean;
+  onRestart?: () => void;
 }) {
   const router = useRouter();
   const { settings, loading: meLoading } = useMe();
@@ -195,6 +197,7 @@ function Study({ sk, userId, mode, extra, free }: {
   const [searchOpen, setSearchOpen] = useState(false);
   const [quickSpellOpen, setQuickSpellOpen] = useState(false);
   const [quickSpellSeq, setQuickSpellSeq] = useState(0);
+  const [summaryData, setSummaryData] = useState<SavedSummary | null>(null);
   const [gestureHint, setGestureHint] = useState<{ dir: "down" | "right"; progress: number; ready: boolean } | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const studyRootRef = useRef<HTMLDivElement>(null);
@@ -822,6 +825,28 @@ function Study({ sk, userId, mode, extra, free }: {
     }
     setDone(finalDone);
     setTotal(finalGoal);
+    const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
+    const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
+    const available = availabilityRef.current;
+    const finished = new Set(finalPool.filter((it) => it.graduated || it.mastered).map((it) => it.wordId));
+    const alreadyCompleted = new Set(available?.completedIds ?? []);
+    const newlyFinished = finalPool.filter((it) => finished.has(it.wordId) && !alreadyCompleted.has(it.wordId));
+    const remainingNew = available ? Math.max(0, available.stats.newCount - newlyFinished.filter((it) => it.kind === "new").length) : finalPool.filter((it) => it.kind === "new" && !finished.has(it.wordId)).length;
+    const remainingReview = available?.reviewIds
+      ? available.reviewIds.filter((id) => !finished.has(id)).length
+      : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
+    const hasMore = (mode === "review" || mode === "leech") ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
+    const payload: SavedSummary = {
+      items: sortedItems,
+      totalDone: finalDone,
+      mode,
+      masteredCount: counts.current.masterN,
+      hasMore,
+      newN: counts.current.newN,
+      reviewN: counts.current.reviewN,
+      rate: rateStr,
+      extra,
+    };
     try {
       const now = Date.now();
       const carryItems = (mode === "review" || mode === "leech")
@@ -841,31 +866,15 @@ function Study({ sk, userId, mode, extra, free }: {
         }),
         keepalive: true,
       }).catch(() => {});
-      const sortedItems = [...summaryRef.current].sort((a, b) => (a.sortDays ?? 9999) - (b.sortDays ?? 9999));
-      const rateStr = counts.current.all ? Math.round((counts.current.know / counts.current.all) * 100) + "%" : "100%";
-      const available = availabilityRef.current;
-      const finished = new Set(finalPool.filter((it) => it.graduated || it.mastered).map((it) => it.wordId));
-      const alreadyCompleted = new Set(available?.completedIds ?? []);
-      const newlyFinished = finalPool.filter((it) => finished.has(it.wordId) && !alreadyCompleted.has(it.wordId));
-      const remainingNew = available ? Math.max(0, available.stats.newCount - newlyFinished.filter((it) => it.kind === "new").length) : finalPool.filter((it) => it.kind === "new" && !finished.has(it.wordId)).length;
-      const remainingReview = available?.reviewIds
-        ? available.reviewIds.filter((id) => !finished.has(id)).length
-        : available ? Math.max(0, available.stats.reviewCount - newlyFinished.filter((it) => it.kind === "review").length) : finalPool.filter((it) => it.kind === "review" && !finished.has(it.wordId)).length;
-      const hasMore = (mode === "review" || mode === "leech") ? remainingReview > 0 : mode === "learn" ? remainingNew > 0 : remainingNew + remainingReview > 0;
-      sessionStorage.setItem("voca_last_summary", JSON.stringify({
-        items: sortedItems,
-        totalDone: finalDone,
-        mode,
-        masteredCount: counts.current.masterN,
-        hasMore,
-        newN: counts.current.newN,
-        reviewN: counts.current.reviewN,
-        rate: rateStr,
-        extra,
-      }));
+      sessionStorage.setItem("voca_last_summary", JSON.stringify(payload));
     } catch { /* ignore */ }
-    // 纯路径跳转 100% 命中 router.prefetch("/study/done") 缓存，消除动态 query 导致的跨网 RSC 延迟
-    navigateStudy("/study/done", (url) => router.replace(url));
+    // 原地 0ms 瞬切小结组件，彻底消除 /study/done 跨网动态 RSC 请求延迟
+    setSpellQueue([]);
+    setSearchOpen(false);
+    setQuickSpellOpen(false);
+    setSummaryData(payload);
+    window.scrollTo(0, 0);
+    router.prefetch("/home");
   }, [router, extra, mode, userId, sk, CARRY_KEY, sound]);
 
   const finishOrAdvance = useCallback((nextPool: Item[], nextDone: number, nextGoal: number, lastWordId: string) => {
@@ -1321,7 +1330,7 @@ function Study({ sk, userId, mode, extra, free }: {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
+      if (summaryData || e.defaultPrevented || e.isComposing) return;
       if (e.key === "Escape" && quickSpellOpen) {
         e.preventDefault();
         setQuickSpellOpen(false);
@@ -1363,8 +1372,23 @@ function Study({ sk, userId, mode, extra, free }: {
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, canUndo, settings.accent, settings.voice, markWrong, searchOpen, quickSpellOpen, openWordSearch, openQuickSpell]);
+  }, [cur, screen, busy, answerOutcome, confirmAnswer, triggerMaster, triggerUndo, canUndo, settings.accent, settings.voice, markWrong, searchOpen, quickSpellOpen, openWordSearch, openQuickSpell, summaryData]);
 
+  const handleSummaryContinue = useCallback(async (href: string) => {
+    // 若用户秒点「再学一组」，短暂等待尾条打分落库（最多 600ms），避免刚学完的末词重复出现在新队列里
+    await Promise.race([rateChain.current.catch(() => null), new Promise((r) => setTimeout(r, 600))]);
+    const currentUrl = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "";
+    if (onRestart && href === currentUrl) {
+      onRestart();
+      return;
+    }
+    navigateStudy(href, (u) => {
+      router.replace(u);
+      onRestart?.();
+    });
+  }, [onRestart, router]);
+
+  if (summaryData) return <StudySummary initial={summaryData} onContinue={handleSummaryContinue} />;
   if (status === "loading") return <main className="study-wrap"><p className="muted center" style={{ padding: 40 }}>正在准备今天的单词…</p></main>;
   if (status === "error") return <main className="study-wrap center" style={{ padding: 40 }}><p>今天的单词没能加载出来</p><button className="btn btn-primary" onClick={() => location.reload()}>重新加载</button><Link className="btn btn-ghost" href="/home">返回首页</Link></main>;
   if (status === "nobook") return <main className="study-wrap center" style={{ padding: 40 }}><p>还没有选择词库</p><Link className="btn btn-primary" href="/wordbooks">去选择词库</Link></main>;
@@ -2619,5 +2643,6 @@ function SpellCard({
 }
 
 export default function StudyPage() {
-  return <Suspense><StudySession /></Suspense>;
+  const [sessionKey, setSessionKey] = useState(0);
+  return <Suspense><StudySession key={sessionKey} onRestart={() => setSessionKey((n) => n + 1)} /></Suspense>;
 }

@@ -506,11 +506,12 @@ body{overscroll-behavior:none}
 .spell-detail-link:hover{color:var(--text)}
 .spell-hint-zh.solved{
   border-color:rgba(77,184,156,.26);background:rgba(77,184,156,.08);
-  animation:spell-pop .2s ease;
 }
 .spell-next-tip{
   margin-top:6px;font-size:12px;color:rgba(77,184,156,.85);
+  animation:spell-tip-in .2s ease both;
 }
+@keyframes spell-tip-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:translateY(0)}}
 /* 长按 0.45 秒标熟进度条 */
 .lp-btn{
   position:relative;overflow:hidden;
@@ -714,6 +715,8 @@ body{overscroll-behavior:none}
   margin-top:16px;padding:12px 16px;border-radius:12px;
   background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);
   color:rgba(236,238,242,.88);font-size:16px;line-height:1.55;
+  transition:border-color .22s ease,background-color .22s ease;
+  animation:spell-pop .18s ease;
 }
 .spell-bottom-bar{
   position:fixed;left:0;right:0;bottom:0;z-index:20;
